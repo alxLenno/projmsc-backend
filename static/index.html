@@ -1,0 +1,1357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nairobi Cab Platform — Passenger, Driver &amp; ESP32-S3 Dispatch</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    :root {
+      --bg: #0b1220;
+      --panel: #111a2e;
+      --panel-2: #17233d;
+      --border: #263554;
+      --text: #e6edf7;
+      --muted: #93a4c3;
+      --accent: #00d4b8;
+      --blue: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --purple: #a855f7;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 20px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 1000;
+    }
+    .brand h1 { margin: 0; font-size: 1.05rem; letter-spacing: 0.02em; color: #fff; }
+    .brand small { color: var(--muted); font-size: 0.76rem; }
+
+    .role-tabs {
+      display: inline-flex;
+      background: #09101d;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 3px;
+      gap: 4px;
+    }
+    .role-tab {
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid transparent;
+      border-radius: 7px;
+      padding: 7px 14px;
+      font-size: 0.83rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .role-tab.active {
+      background: #0284c7;
+      color: #fff;
+      box-shadow: 0 2px 10px rgba(2,132,199,0.35);
+    }
+
+    .header-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+    }
+    .pill.ok { border-color: rgba(34,197,94,0.45); color: #86efac; }
+    .pill.warn { border-color: rgba(245,158,11,0.45); color: #fcd34d; }
+    .pill.shield { border-color: rgba(0,212,184,0.45); color: #5eead4; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
+    .pill.ok .dot { background: var(--green); box-shadow: 0 0 8px var(--green); }
+
+    .sos-banner {
+      display: none;
+      background: linear-gradient(90deg, #991b1b, #dc2626);
+      color: #fff;
+      padding: 11px 20px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      border-bottom: 2px solid #fca5a5;
+    }
+    .sos-banner.active { display: flex; }
+
+    main { max-width: 1440px; margin: 0 auto; padding: 16px 20px 36px; }
+    .view-section { display: none; }
+    .view-section.active { display: block; }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .kpi .label { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi .val { font-size: 1.4rem; font-weight: 700; margin-top: 3px; color: #fff; }
+    .kpi .sub { font-size: 0.74rem; color: var(--muted); }
+
+    .layout { display: grid; grid-template-columns: 1.25fr 1fr; gap: 16px; }
+    .layout-pass { display: grid; grid-template-columns: 1.35fr 1fr; gap: 16px; }
+    @media (max-width: 1040px) { .layout, .layout-pass { grid-template-columns: 1fr; } }
+    .col { display: flex; flex-direction: column; gap: 14px; }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .card-hd {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      background: var(--panel-2);
+      border-bottom: 1px solid var(--border);
+      font-weight: 600;
+      font-size: 0.9rem;
+    }
+    .card-bd { padding: 13px 14px; }
+
+    .map-box { height: 390px; width: 100%; background: #0f172a; }
+    #opsMap { height: 330px; }
+
+    label { display: block; font-size: 0.75rem; color: var(--muted); margin-bottom: 4px; }
+    input, select {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0c1425;
+      color: var(--text);
+      font-size: 0.85rem;
+    }
+    input:focus, select:focus { outline: none; border-color: var(--blue); }
+    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+    .form-row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+
+    button, .btn {
+      cursor: pointer;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      padding: 8px 13px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: #fff;
+      background: var(--panel-2);
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: opacity 0.15s ease, border-color 0.15s ease;
+    }
+    button:hover, .btn:hover { opacity: 0.92; }
+    .btn-primary { background: #0284c7; }
+    .btn-green { background: #16a34a; }
+    .btn-amber { background: #d97706; color: #fff; }
+    .btn-red { background: #dc2626; }
+    .btn-ghost { background: transparent; border-color: var(--border); color: var(--text); }
+    .btn-sm { padding: 5px 9px; font-size: 0.75rem; border-radius: 6px; }
+    .btn-active-pin { border-color: var(--accent) !important; background: rgba(0,212,184,0.16) !important; color: #5eead4 !important; }
+
+    .cab-list { display: flex; flex-direction: column; gap: 8px; }
+    .cab-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #0c1425;
+      border: 1px solid var(--border);
+      cursor: pointer;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .cab-item:hover { border-color: var(--blue); }
+    .cab-item.selected { border-color: var(--accent); background: rgba(0,212,184,0.09); }
+    .cab-item.offline { opacity: 0.55; }
+    .cab-title { font-weight: 700; font-size: 0.88rem; color: #fff; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .cab-sub { font-size: 0.75rem; color: var(--muted); margin-top: 2px; }
+    .tag-hw { background: rgba(0,212,184,0.2); color: #5eead4; border: 1px solid rgba(0,212,184,0.45); padding: 1px 6px; border-radius: 999px; font-size: 0.68rem; font-weight: 700; }
+    .tag-avail { background: rgba(34,197,94,0.2); color: #86efac; padding: 2px 7px; border-radius: 999px; font-size: 0.68rem; font-weight: 700; }
+    .tag-busy { background: rgba(245,158,11,0.2); color: #fcd34d; padding: 2px 7px; border-radius: 999px; font-size: 0.68rem; font-weight: 700; }
+    .tag-off { background: rgba(148,163,184,0.18); color: #cbd5e1; padding: 2px 7px; border-radius: 999px; font-size: 0.68rem; font-weight: 700; }
+
+    .fare-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      background: #0c1425;
+      border: 1px solid rgba(56,189,248,0.35);
+      border-radius: 10px;
+      margin-bottom: 10px;
+    }
+    .fare-val { font-size: 1.35rem; font-weight: 800; color: #fde047; }
+
+    .stepper {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 4px;
+      margin: 10px 0 12px;
+    }
+    .step-pill {
+      text-align: center;
+      font-size: 0.68rem;
+      font-weight: 700;
+      padding: 5px 3px;
+      border-radius: 6px;
+      background: #0c1425;
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .step-pill.done { background: rgba(34,197,94,0.2); border-color: rgba(34,197,94,0.5); color: #86efac; }
+    .step-pill.now { background: rgba(56,189,248,0.25); border-color: var(--blue); color: #fff; }
+
+    .pin-badge {
+      display: inline-block;
+      background: rgba(168,85,247,0.2);
+      border: 1px solid rgba(168,85,247,0.55);
+      color: #e9d5ff;
+      padding: 3px 10px;
+      border-radius: 8px;
+      font-family: ui-monospace, Menlo, monospace;
+      font-size: 0.95rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+    }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.81rem; }
+    th, td { text-align: left; padding: 8px 8px; border-bottom: 1px solid rgba(38,53,84,0.65); }
+    th { color: var(--muted); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    .badge { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 0.69rem; font-weight: 700; }
+    .b-DISPATCHED { background: rgba(56,189,248,0.18); color: #7dd3fc; }
+    .b-EN_ROUTE_PICKUP, .b-S1_STARTED { background: rgba(245,158,11,0.2); color: #fcd34d; }
+    .b-AT_PICKUP { background: rgba(168,85,247,0.22); color: #d8b4fe; }
+    .b-IN_TRANSIT { background: rgba(59,130,246,0.22); color: #93c5fd; }
+    .b-S3_GEOFENCE { background: rgba(0,212,184,0.2); color: #5eead4; }
+    .b-PAID, .b-COMPLETED { background: rgba(34,197,94,0.2); color: #86efac; }
+    .b-CANCELLED, .b-EXPIRED { background: rgba(239,68,68,0.22); color: #fca5a5; }
+
+    .chat-log {
+      max-height: 200px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      margin-bottom: 10px;
+      padding-right: 4px;
+    }
+    .msg { padding: 7px 10px; border-radius: 10px; max-width: 88%; font-size: 0.82rem; }
+    .msg.driver { align-self: flex-start; background: #1c2c4a; border: 1px solid #2e4570; }
+    .msg.passenger { align-self: flex-end; background: #0f3a3a; border: 1px solid #14635c; }
+    .msg .meta { font-size: 0.69rem; color: var(--muted); margin-bottom: 2px; }
+    .quick-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+    .chip { background: #0c1425; border: 1px solid var(--border); color: var(--blue); padding: 4px 9px; border-radius: 999px; font-size: 0.73rem; }
+
+    .log-list { max-height: 210px; overflow-y: auto; font-family: ui-monospace, Menlo, monospace; font-size: 0.74rem; }
+    .log-item { padding: 5px 6px; border-bottom: 1px solid rgba(38,53,84,0.5); display: grid; grid-template-columns: 48px 46px 190px 1fr; gap: 8px; }
+    .dir-IN { color: #5eead4; font-weight: 700; }
+    .dir-OUT { color: #fbbf24; font-weight: 700; }
+
+    .cab-pin {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      font-size: 17px;
+      border: 2px solid #fff;
+      box-shadow: 0 3px 10px rgba(0,0,0,0.5);
+    }
+    .cab-pin.avail { background: #16a34a; }
+    .cab-pin.hw { background: #0d9488; box-shadow: 0 0 0 4px rgba(0,212,184,0.35), 0 3px 12px rgba(0,0,0,0.6); }
+    .cab-pin.busy { background: #d97706; }
+    .cab-pin.off { background: #475569; opacity: 0.75; }
+
+    .toast {
+      position: fixed;
+      bottom: 18px;
+      right: 18px;
+      background: #0f2942;
+      border: 1px solid var(--blue);
+      color: #fff;
+      padding: 10px 15px;
+      border-radius: 10px;
+      font-size: 0.84rem;
+      display: none;
+      z-index: 2000;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.45);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>NAIROBI CAB OPS — Passenger, Driver &amp; ESP32-S3 Dispatch</h1>
+      <small>Live Nairobi Cabs • Offline-First ESP32-S3 SIM800L 2G Terminal • Receipt-Only M-PESA Till</small>
+    </div>
+
+    <div class="role-tabs">
+      <button id="tabPassenger" class="role-tab active" onclick="switchRole('passenger')">Passenger (Book Cab)</button>
+      <button id="tabDriver" class="role-tab" onclick="switchRole('driver')">Driver Portal</button>
+      <button id="tabOps" class="role-tab" onclick="switchRole('ops')">Ops &amp; Telemetry</button>
+    </div>
+
+    <div class="header-pills">
+      <span id="mqttPill" class="pill warn"><span class="dot"></span><span id="mqttText">MQTT…</span></span>
+      <span id="cabPill" class="pill ok"><span class="dot"></span><span id="cabText">CAB-01 ONLINE</span></span>
+      <span id="tillPill" class="pill shield">TILL 842910 • RECEIPT-ONLY</span>
+    </div>
+  </header>
+
+  <div id="sosBanner" class="sos-banner">
+    <div><strong>S4 SOS EMERGENCY ACTIVE:</strong> <span id="sosBannerText"></span></div>
+    <button class="btn-amber btn-sm" onclick="resolveActiveSos()">Acknowledge &amp; Resolve SOS</button>
+  </div>
+
+  <main>
+    <!-- =================================================================== -->
+    <!-- VIEW 1: PASSENGER (USER) — SEE LIVE CABS & REQUEST A RIDE           -->
+    <!-- =================================================================== -->
+    <section id="view-passenger" class="view-section active">
+      <div class="layout-pass">
+        <div class="col">
+          <div class="card">
+            <div class="card-hd">
+              <span>Live Nairobi Cabs Map</span>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <button id="btnPickPickup" class="btn-ghost btn-sm btn-active-pin" onclick="setMapPickMode('pickup')">Pin Pickup</button>
+                <button id="btnPickDropoff" class="btn-ghost btn-sm" onclick="setMapPickMode('dropoff')">Pin Drop-off</button>
+              </div>
+            </div>
+            <div id="passMap" class="map-box"></div>
+            <div style="padding:8px 14px; font-size:0.75rem; color:var(--muted); display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; border-top:1px solid var(--border);">
+              <span>Click map to move Pickup/Drop-off • Click any 🚕 cab to select it</span>
+              <span id="passMapLegend">🟢 Available • 🔷 ESP32-S3 Hardware Cab • 🟠 Busy • ⚫ Offline</span>
+            </div>
+          </div>
+
+          <div class="card" id="activeRideCard">
+            <div class="card-hd">
+              <span>Your Active Ride Status</span>
+              <span id="activeRideBadge" class="badge b-DISPATCHED" style="display:none;">DISPATCHED</span>
+            </div>
+            <div class="card-bd" id="activeRideBody">
+              <div style="color:var(--muted); text-align:center; padding:14px;">
+                No active ride yet. Pick your pickup &amp; drop-off on the right, choose a cab, and click <strong>Request Cab</strong>!
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="col">
+          <div class="card">
+            <div class="card-hd">
+              <span>Passenger Profile</span>
+              <button class="btn-ghost btn-sm" onclick="toggleNewUserForm()">+ New User</button>
+            </div>
+            <div class="card-bd">
+              <div class="form-row" style="margin-bottom:0;">
+                <div>
+                  <label>Signed in as</label>
+                  <select id="userSelect" onchange="onUserSelectChange()"></select>
+                </div>
+                <div>
+                  <label>Phone Number</label>
+                  <input id="userPhoneDisplay" readonly />
+                </div>
+              </div>
+              <div id="newUserBox" style="display:none; margin-top:10px; padding-top:10px; border-top:1px solid var(--border);">
+                <div class="form-row">
+                  <div><label>Full Name</label><input id="newUserName" placeholder="e.g. Faith Njeri" /></div>
+                  <div><label>Phone</label><input id="newUserPhone" placeholder="+254 7..." /></div>
+                </div>
+                <button class="btn-primary btn-sm" onclick="registerUser()">Save &amp; Switch to User</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd"><span>Where to? — Request a Cab</span></div>
+            <div class="card-bd">
+              <div class="form-row">
+                <div>
+                  <label>Pickup Location (Green Pin)</label>
+                  <select id="pickupSel" onchange="onLandmarkChange('pickup')"></select>
+                </div>
+                <div>
+                  <label>Drop-off Destination (Red Pin)</label>
+                  <select id="dropoffSel" onchange="onLandmarkChange('dropoff')"></select>
+                </div>
+              </div>
+
+              <div class="fare-box">
+                <div>
+                  <div style="font-size:0.74rem; color:var(--muted);">ESTIMATED ROUTE</div>
+                  <div id="estRouteMeta" style="font-weight:700; font-size:0.92rem;">3.8 km • ~10 min</div>
+                </div>
+                <div style="text-align:right;">
+                  <div style="font-size:0.72rem; color:var(--muted);">EST. FARE</div>
+                  <div id="estFareVal" class="fare-val">KES 285</div>
+                </div>
+              </div>
+
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <strong style="font-size:0.84rem;">Nearby Cabs (<span id="availCabCount">0</span> online)</strong>
+                <button class="btn-green btn-sm" onclick="requestSelectedCab(null)">Request Nearest Cab</button>
+              </div>
+              <div id="nearbyCabsList" class="cab-list"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd"><span>Chat with Your Driver</span></div>
+            <div class="card-bd">
+              <div id="passChatLog" class="chat-log"></div>
+              <div class="quick-chips">
+                <button class="chip" onclick="sendPassQuick('I am at the main gate.')">At main gate</button>
+                <button class="chip" onclick="sendPassQuick('Wearing a blue jacket.')">Blue jacket</button>
+                <button class="chip" onclick="sendPassQuick('M-PESA paid to Till.')">M-PESA paid</button>
+              </div>
+              <div style="display:flex; gap:8px;">
+                <input id="passMsgBody" placeholder="Message driver (delivered to ESP32-S3)…" onkeydown="if(event.key==='Enter')sendPassMsg()" />
+                <button class="btn-primary" onclick="sendPassMsg()">Send</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- VIEW 2: DRIVER PORTAL (SYNCED WITH REAL ESP32-S3 HARDWARE & FLEET)  -->
+    <!-- =================================================================== -->
+    <section id="view-driver" class="view-section">
+      <div class="layout">
+        <div class="col">
+          <div class="card">
+            <div class="card-hd">
+              <span>Driver Identity &amp; Live Status</span>
+              <button class="btn-ghost btn-sm" onclick="toggleNewDriverForm()">+ Register Driver</button>
+            </div>
+            <div class="card-bd">
+              <div class="form-row">
+                <div>
+                  <label>Active Cab / Driver</label>
+                  <select id="driverSelect" onchange="renderDriverView()"></select>
+                </div>
+                <div>
+                  <label>Availability (Updates Passenger Map Live)</label>
+                  <div style="display:flex; gap:8px;">
+                    <button id="btnDriverOnline" class="btn-green" style="flex:1;" onclick="toggleSelectedDriverOnline()">GO ONLINE</button>
+                  </div>
+                </div>
+              </div>
+              <div id="driverMetaBox" style="font-size:0.82rem; color:var(--muted); background:#0c1425; padding:9px 11px; border-radius:8px; border:1px solid var(--border);"></div>
+
+              <div id="newDriverBox" style="display:none; margin-top:10px; padding-top:10px; border-top:1px solid var(--border);">
+                <div class="form-row">
+                  <div><label>Driver Name</label><input id="newDrvName" placeholder="e.g. Joseph Kamau" /></div>
+                  <div><label>Phone</label><input id="newDrvPhone" placeholder="+254 7..." /></div>
+                </div>
+                <div class="form-row">
+                  <div><label>Vehicle Model</label><input id="newDrvModel" placeholder="Toyota Axio • Silver" /></div>
+                  <div><label>Number Plate</label><input id="newDrvPlate" placeholder="KDP 442T" /></div>
+                </div>
+                <button class="btn-primary btn-sm" onclick="registerDriver()">Save &amp; Put Cab Online</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd">
+              <span>Driver Location Map</span>
+              <small style="color:var(--muted); font-weight:400;">Click map to move selected cab position</small>
+            </div>
+            <div id="drvMap" class="map-box" style="height:330px;"></div>
+          </div>
+        </div>
+
+        <div class="col">
+          <div class="card">
+            <div class="card-hd"><span>Ride Requests &amp; Active Trip Controls</span></div>
+            <div class="card-bd" id="driverTripsBox"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd"><span>2-Way Passenger Messages</span></div>
+            <div class="card-bd">
+              <div id="drvChatLog" class="chat-log"></div>
+              <div style="font-size:0.75rem; color:var(--muted);">
+                Tip: On the ESP32-S3 hardware cab (<strong>CAB-01</strong>), replies come directly from the 3.5&Prime; touchscreen over Safaricom 2G GPRS / GSM SMS.
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- VIEW 3: OPS & TELEMETRY (FULL THESIS BENCHMARK & TILL CONSOLE)      -->
+    <!-- =================================================================== -->
+    <section id="view-ops" class="view-section">
+      <div style="display:flex; justify-content:flex-end; gap:10px; margin-bottom:12px; align-items:center;">
+        <label class="pill" style="cursor:pointer; margin:0;">
+          <input id="autoAckToggle" type="checkbox" style="width:auto; margin:0;" />
+          <span>Auto M-PESA Till ACK (400m)</span>
+        </label>
+        <a class="btn btn-ghost btn-sm" href="/api/telemetry/export.csv" target="_blank">Export Telemetry CSV</a>
+      </div>
+
+      <section class="kpi-grid">
+        <div class="kpi"><div class="label">Online Cabs</div><div class="val" id="kCabs">0/0</div><div class="sub">Live Nairobi fleet</div></div>
+        <div class="kpi"><div class="label">Trips Logged</div><div class="val" id="kTrips">0</div><div class="sub" id="kPaid">0 paid</div></div>
+        <div class="kpi"><div class="label">Settled M-PESA Till</div><div class="val" id="kEarned">KES 0</div><div class="sub">Receipt-only confirmation</div></div>
+        <div class="kpi"><div class="label">Active Roadblocks</div><div class="val" id="kHazards">0</div><div class="sub">Retained MQTT corridor alerts</div></div>
+        <div class="kpi"><div class="label">Active SOS Alerts</div><div class="val" id="kSos">0</div><div class="sub">S4 highest-priority override</div></div>
+        <div class="kpi"><div class="label">MQTT Traffic</div><div class="val" id="kBytes">0 B</div><div class="sub" id="kPackets">0 packets</div></div>
+      </section>
+
+      <div class="layout">
+        <div class="col">
+          <div class="card">
+            <div class="card-hd">
+              <span>Live Nairobi Operations Map (Cabs, 400m Geofences, Hazards &amp; SOS)</span>
+              <small style="color:var(--muted); font-weight:400;">Click map to fill Roadblock coordinates</small>
+            </div>
+            <div id="opsMap" class="map-box"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd">
+              <span>Trips &amp; M-PESA Business Till Settlement</span>
+              <span style="font-size:0.74rem; color:#5eead4;">Balance &amp; Withdrawals Strictly Isolated</span>
+            </div>
+            <div class="card-bd" style="padding:0; overflow-x:auto;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Trip ID</th>
+                    <th>Route / Rider / Cab</th>
+                    <th>Status</th>
+                    <th>Fare</th>
+                    <th>Receipt</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody id="tripsBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="col">
+          <div class="card">
+            <div class="card-hd"><span>Direct Ops Dispatch to ESP32-S3</span></div>
+            <div class="card-bd">
+              <div class="form-row">
+                <div>
+                  <label>Nairobi Route Preset</label>
+                  <select id="presetSel" onchange="onPresetChange()">
+                    <option value="trip1">UoN -&gt; Westlands (3.8 km)</option>
+                    <option value="trip2">CBD (KICC) -&gt; Kilimani (4.8 km)</option>
+                    <option value="trip3">Westlands -&gt; Upper Hill (6.8 km)</option>
+                    <option value="trip4">Kilimani -&gt; Lavington (3.9 km)</option>
+                    <option value="trip5">Parklands -&gt; Upper Hill (6.3 km)</option>
+                  </select>
+                </div>
+                <div>
+                  <label>Estimated Fare (KES)</label>
+                  <input id="dispFare" type="number" value="285" />
+                </div>
+              </div>
+              <div class="form-row">
+                <div><label>Passenger Name</label><input id="dispPassenger" value="Mercy Wambui" /></div>
+                <div><label>Passenger Phone</label><input id="dispPhone" value="+254 711 408 920" /></div>
+              </div>
+              <button class="btn-primary" style="width:100%;" onclick="dispatchRide()">Dispatch Ride via MQTT</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd"><span>Nairobi Roadblocks &amp; Hazards (Retained MQTT)</span></div>
+            <div class="card-bd">
+              <div class="form-row-3">
+                <div><label>Lat</label><input id="hzLat" value="-1.2735" /></div>
+                <div><label>Lon</label><input id="hzLon" value="36.8085" /></div>
+                <div>
+                  <label>Type</label>
+                  <select id="hzType">
+                    <option value="ROADBLOCK">ROADBLOCK</option>
+                    <option value="ACCIDENT">ACCIDENT</option>
+                    <option value="FLOODING">FLOODING</option>
+                    <option value="ROADWORKS">ROADWORKS</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-row" style="grid-template-columns: 2fr 1fr;">
+                <input id="hzRoad" value="Chiromo Road" placeholder="Road name" />
+                <button class="btn-amber" onclick="addHazard()">Publish Alert</button>
+              </div>
+              <div id="hazardsList" style="margin-top:8px; display:flex; flex-direction:column; gap:6px;"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd"><span>Live MQTT Telemetry &amp; Byte Audit Stream</span></div>
+            <div id="telemetryLog" class="card-bd log-list"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    let state = {
+      presets: {}, landmarks: [], users: [], drivers: [],
+      trips: [], messages: [], hazards: [], sos_alerts: [], telemetry: [], settings: {}
+    };
+    let currentRole = "passenger";
+    let mapPickMode = "pickup";
+    let pickupPt = { lat: -1.27970, lon: 36.81610, label: "University of Nairobi (Main)" };
+    let dropoffPt = { lat: -1.26085, lon: 36.80190, label: "Westlands (Sarit Centre)" };
+    let selectedCabId = "CAB-01";
+    let selectedUserId = "USR-01";
+    let selectedDriverId = "CAB-01";
+
+    let passMap = null, passLayer = null;
+    let drvMap = null, drvLayer = null;
+    let opsMap = null, opsLayer = null;
+
+    function showToast(txt) {
+      const el = document.getElementById("toast");
+      el.textContent = txt;
+      el.style.display = "block";
+      clearTimeout(el._t);
+      el._t = setTimeout(() => { el.style.display = "none"; }, 3400);
+    }
+
+    function haversineKm(aLat, aLon, bLat, bLon) {
+      const R = 6371, r = x => x * Math.PI / 180;
+      const dLat = r(bLat - aLat), dLon = r(bLon - aLon);
+      const a = Math.sin(dLat/2)**2 + Math.cos(r(aLat))*Math.cos(r(bLat))*Math.sin(dLon/2)**2;
+      return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
+    }
+
+    function estimateLocal() {
+      const straight = haversineKm(pickupPt.lat, pickupPt.lon, dropoffPt.lat, dropoffPt.lon);
+      const km = Math.max(0.8, straight * 1.28);
+      const mins = Math.max(4, Math.round((km / 24) * 60));
+      const fare = Math.max(200, Math.round(100 + km * 45 + mins * 4));
+      return { km: Number(km.toFixed(2)), mins, fare };
+    }
+
+    function cabIcon(d) {
+      const cls = !d.online ? "off" : (d.busy ? "busy" : (d.is_hardware_terminal ? "hw" : "avail"));
+      return L.divIcon({
+        className: "",
+        html: `<div class="cab-pin ${cls}" title="${d.driver_id}: ${d.name}">🚕</div>`,
+        iconSize: [34, 34],
+        iconAnchor: [17, 17],
+      });
+    }
+
+    function switchRole(role) {
+      currentRole = role;
+      ["passenger", "driver", "ops"].forEach(r => {
+        document.getElementById(`view-${r}`).classList.toggle("active", r === role);
+        const cap = r.charAt(0).toUpperCase() + r.slice(1);
+        document.getElementById(`tab${cap}`).classList.toggle("active", r === role);
+      });
+      setTimeout(() => {
+        if (role === "passenger" && passMap) { passMap.invalidateSize(); renderPassengerMap(); }
+        if (role === "driver") { ensureDrvMap(); drvMap.invalidateSize(); renderDriverMap(); }
+        if (role === "ops") { ensureOpsMap(); opsMap.invalidateSize(); renderOpsMap(); }
+      }, 60);
+    }
+
+    function initMaps() {
+      if (typeof L === "undefined") return;
+      passMap = L.map("passMap").setView([-1.2805, 36.8090], 13);
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap" }).addTo(passMap);
+      passLayer = L.layerGroup().addTo(passMap);
+      passMap.on("click", (e) => {
+        const lat = Number(e.latlng.lat.toFixed(5));
+        const lon = Number(e.latlng.lng.toFixed(5));
+        if (mapPickMode === "pickup") {
+          pickupPt = { lat, lon, label: `Pin (${lat.toFixed(4)}, ${lon.toFixed(4)})` };
+          document.getElementById("pickupSel").value = "__custom__";
+          showToast(`Pickup set to ${lat}, ${lon}`);
+        } else {
+          dropoffPt = { lat, lon, label: `Pin (${lat.toFixed(4)}, ${lon.toFixed(4)})` };
+          document.getElementById("dropoffSel").value = "__custom__";
+          showToast(`Drop-off set to ${lat}, ${lon}`);
+        }
+        renderPassengerView();
+      });
+    }
+
+    function ensureDrvMap() {
+      if (drvMap || typeof L === "undefined") return;
+      drvMap = L.map("drvMap").setView([-1.2815, 36.8172], 13);
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap" }).addTo(drvMap);
+      drvLayer = L.layerGroup().addTo(drvMap);
+      drvMap.on("click", async (e) => {
+        const lat = Number(e.latlng.lat.toFixed(6));
+        const lon = Number(e.latlng.lng.toFixed(6));
+        await fetch(`/api/drivers/${encodeURIComponent(selectedDriverId)}`, {
+          method: "PATCH",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({ lat, lon, road: `Nairobi (${lat.toFixed(4)}, ${lon.toFixed(4)})` })
+        });
+        showToast(`Moved ${selectedDriverId} to ${lat.toFixed(4)}, ${lon.toFixed(4)}`);
+        refreshDashboard();
+      });
+    }
+
+    function ensureOpsMap() {
+      if (opsMap || typeof L === "undefined") return;
+      opsMap = L.map("opsMap").setView([-1.2833, 36.8172], 13);
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap" }).addTo(opsMap);
+      opsLayer = L.layerGroup().addTo(opsMap);
+      opsMap.on("click", (e) => {
+        document.getElementById("hzLat").value = e.latlng.lat.toFixed(6);
+        document.getElementById("hzLon").value = e.latlng.lng.toFixed(6);
+        showToast(`Roadblock coords set: ${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`);
+      });
+    }
+
+    function setMapPickMode(mode) {
+      mapPickMode = mode;
+      document.getElementById("btnPickPickup").classList.toggle("btn-active-pin", mode === "pickup");
+      document.getElementById("btnPickDropoff").classList.toggle("btn-active-pin", mode === "dropoff");
+    }
+
+    function populateLandmarksOnce() {
+      const ps = document.getElementById("pickupSel");
+      const ds = document.getElementById("dropoffSel");
+      if (ps.options.length > 0 || !state.landmarks || state.landmarks.length === 0) return;
+      const opts = state.landmarks.map(l => `<option value="${l.id}">${l.name}</option>`).join("") + `<option value="__custom__">Custom Map Pin</option>`;
+      ps.innerHTML = opts;
+      ds.innerHTML = opts;
+      ps.value = "uon";
+      ds.value = "westlands";
+    }
+
+    function onLandmarkChange(which) {
+      const selId = document.getElementById(which === "pickup" ? "pickupSel" : "dropoffSel").value;
+      const lm = (state.landmarks || []).find(l => l.id === selId);
+      if (!lm) return;
+      if (which === "pickup") pickupPt = { lat: lm.lat, lon: lm.lon, label: lm.name };
+      else dropoffPt = { lat: lm.lat, lon: lm.lon, label: lm.name };
+      renderPassengerView();
+    }
+
+    function populateUsersAndDrivers() {
+      const us = document.getElementById("userSelect");
+      const prevU = us.value || selectedUserId;
+      us.innerHTML = (state.users || []).map(u => `<option value="${u.user_id}">${u.name} (${u.user_id})</option>`).join("");
+      if ((state.users || []).some(u => u.user_id === prevU)) us.value = prevU;
+      selectedUserId = us.value || ((state.users[0] && state.users[0].user_id) || "");
+      const curU = (state.users || []).find(u => u.user_id === selectedUserId);
+      document.getElementById("userPhoneDisplay").value = curU ? curU.phone : "";
+
+      const ds = document.getElementById("driverSelect");
+      const prevD = ds.value || selectedDriverId;
+      ds.innerHTML = (state.drivers || []).map(d => `<option value="${d.driver_id}">${d.driver_id} — ${d.name} (${d.plate})</option>`).join("");
+      if ((state.drivers || []).some(d => d.driver_id === prevD)) ds.value = prevD;
+      selectedDriverId = ds.value || ((state.drivers[0] && state.drivers[0].driver_id) || "CAB-01");
+    }
+
+    function onUserSelectChange() {
+      selectedUserId = document.getElementById("userSelect").value;
+      const curU = (state.users || []).find(u => u.user_id === selectedUserId);
+      document.getElementById("userPhoneDisplay").value = curU ? curU.phone : "";
+      renderPassengerView();
+    }
+
+    function renderPassengerMap() {
+      if (!passMap || !passLayer) return;
+      passLayer.clearLayers();
+
+      // Pickup -> Dropoff route preview + 400m geofence
+      L.polyline([[pickupPt.lat, pickupPt.lon], [dropoffPt.lat, dropoffPt.lon]], { color: "#38bdf8", weight: 4, dashArray: "7 6" }).addTo(passLayer);
+      L.circleMarker([pickupPt.lat, pickupPt.lon], { radius: 8, color: "#fff", fillColor: "#22c55e", fillOpacity: 1, weight: 2 })
+        .bindPopup(`<b>Pickup</b><br/>${pickupPt.label}`).addTo(passLayer);
+      L.circleMarker([dropoffPt.lat, dropoffPt.lon], { radius: 8, color: "#fff", fillColor: "#ef4444", fillOpacity: 1, weight: 2 })
+        .bindPopup(`<b>Drop-off</b><br/>${dropoffPt.label}`).addTo(passLayer);
+      L.circle([dropoffPt.lat, dropoffPt.lon], { radius: 400, color: "#00d4b8", weight: 1.5, fillOpacity: 0.06 }).addTo(passLayer);
+
+      // Live Nairobi Cabs!
+      (state.drivers || []).forEach(d => {
+        const dist = haversineKm(pickupPt.lat, pickupPt.lon, d.lat, d.lon).toFixed(1);
+        const stTxt = !d.online ? "OFFLINE" : (d.busy ? "ON TRIP" : "AVAILABLE");
+        const m = L.marker([d.lat, d.lon], { icon: cabIcon(d) }).addTo(passLayer);
+        m.bindPopup(
+          `<b>${d.name}</b> (${d.driver_id})<br/>${d.vehicle_model} • <b>${d.plate}</b><br/>` +
+          `Status: <b>${stTxt}</b> • ${dist} km away<br/>` +
+          (d.online && !d.busy ? `<button class="btn-green btn-sm" style="margin-top:6px;" onclick="requestSelectedCab('${d.driver_id}')">Request ${d.driver_id}</button>` : "")
+        );
+        m.on("click", () => { selectedCabId = d.driver_id; renderPassengerCabsList(); });
+      });
+
+      // Active roadblocks
+      (state.hazards || []).forEach(h => {
+        L.circleMarker([h.lat, h.lon], { radius: 7, color: "#f59e0b", fillColor: "#f59e0b", fillOpacity: 0.85 })
+          .bindPopup(`<b>${h.hazard_type}</b>: ${h.road}`).addTo(passLayer);
+      });
+    }
+
+    function renderPassengerCabsList() {
+      const est = estimateLocal();
+      document.getElementById("estRouteMeta").textContent = `${est.km} km • ~${est.mins} min`;
+      document.getElementById("estFareVal").textContent = `KES ${est.fare}`;
+
+      const cabs = (state.drivers || []).map(d => {
+        const dk = Number(haversineKm(pickupPt.lat, pickupPt.lon, d.lat, d.lon).toFixed(2));
+        const eta = Math.max(2, Math.round((dk * 1.25 / 24) * 60));
+        return { ...d, dist_km: dk, eta_min: eta };
+      }).sort((a, b) => ((a.online && !a.busy) ? 0 : 1) - ((b.online && !b.busy) ? 0 : 1) || a.dist_km - b.dist_km);
+
+      const availCount = cabs.filter(c => c.online && !c.busy).length;
+      document.getElementById("availCabCount").textContent = availCount;
+
+      const el = document.getElementById("nearbyCabsList");
+      el.innerHTML = cabs.map(c => {
+        const isAvail = c.online && !c.busy;
+        const selCls = c.driver_id === selectedCabId ? "selected" : "";
+        const offCls = !c.online ? "offline" : "";
+        const statusTag = !c.online ? `<span class="tag-off">OFFLINE</span>` : (c.busy ? `<span class="tag-busy">BUSY</span>` : `<span class="tag-avail">${c.eta_min} min away</span>`);
+        const hwTag = c.is_hardware_terminal ? `<span class="tag-hw">ESP32-S3 2G</span>` : "";
+        return `<div class="cab-item ${selCls} ${offCls}" onclick="selectedCabId='${c.driver_id}'; renderPassengerCabsList();">
+          <div>
+            <div class="cab-title">🚕 ${c.name} ${hwTag} ${statusTag}</div>
+            <div class="cab-sub">${c.vehicle_model} • <strong>${c.plate}</strong> • ★ ${c.rating} • ${c.dist_km} km (${c.road})</div>
+          </div>
+          <div>
+            ${isAvail
+              ? `<button class="btn-primary btn-sm" onclick="event.stopPropagation(); requestSelectedCab('${c.driver_id}')">Request</button>`
+              : `<button class="btn-ghost btn-sm" disabled style="opacity:0.45; cursor:not-allowed;">${c.busy ? "Busy" : "Off"}</button>`}
+          </div>
+        </div>`;
+      }).join("");
+    }
+
+    function renderPassengerActiveRide() {
+      const curU = (state.users || []).find(u => u.user_id === selectedUserId);
+      const myTrips = (state.trips || []).filter(t =>
+        (curU && (t.user_id === curU.user_id || t.passenger === curU.name)) || !curU
+      );
+      const active = myTrips[0];
+      const badge = document.getElementById("activeRideBadge");
+      const body = document.getElementById("activeRideBody");
+
+      if (!active) {
+        badge.style.display = "none";
+        body.innerHTML = `<div style="color:var(--muted); text-align:center; padding:14px;">No active ride yet. Choose a cab on the right and click <strong>Request</strong>!</div>`;
+        return;
+      }
+
+      badge.style.display = "inline-block";
+      badge.className = `badge b-${active.status}`;
+      badge.textContent = active.status;
+
+      const drv = (state.drivers || []).find(d => d.driver_id === active.driver_id) || { name: active.driver_id || "CAB-01", plate: "KDJ 412M", vehicle_model: "Nairobi Cab", phone: "" };
+      const fare = active.final_fare_kes > 0 ? active.final_fare_kes : active.est_fare_kes;
+      const stages = ["DISPATCHED", "EN_ROUTE_PICKUP", "AT_PICKUP", "IN_TRANSIT", "COMPLETED"];
+      const stageNames = ["Requested", "En Route", "Arrived", "In Transit", "Done / Paid"];
+      const rankMap = { DISPATCHED: 0, EN_ROUTE_PICKUP: 1, AT_PICKUP: 2, IN_TRANSIT: 3, S3_GEOFENCE: 3, PAID: 4, COMPLETED: 4 };
+      const curRank = rankMap[active.status] ?? -1;
+
+      const stepperHtml = curRank >= 0 ? `<div class="stepper">${stages.map((s, i) => {
+        const cls = i < curRank ? "done" : (i === curRank ? "now" : "");
+        return `<div class="step-pill ${cls}">${stageNames[i]}</div>`;
+      }).join("")}</div>` : `<div style="color:#fca5a5; font-size:0.84rem; margin:8px 0;"><strong>${active.status}:</strong> ${active.cancel_reason || "Trip ended"}</div>`;
+
+      const isEnded = ["COMPLETED", "CANCELLED", "EXPIRED"].includes(active.status);
+      body.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px;">
+          <div>
+            <div style="font-weight:700; font-size:0.98rem; color:#fff;">${active.label} <code style="font-size:0.76rem; color:var(--muted);">${active.trip_id}</code></div>
+            <div style="font-size:0.8rem; color:var(--muted); margin-top:2px;">Driver: <strong style="color:#fff;">${drv.name}</strong> • ${drv.vehicle_model} (<strong>${drv.plate}</strong>) ${drv.phone ? "• " + drv.phone : ""}</div>
+          </div>
+          <div style="text-align:right;">
+            <div style="font-size:0.7rem; color:var(--muted);">PICKUP PIN</div>
+            <span class="pin-badge">${active.pickup_pin || "----"}</span>
+          </div>
+        </div>
+        ${stepperHtml}
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-top:8px;">
+          <div>
+            <strong style="color:#fde047; font-size:1.05rem;">KES ${Math.round(fare)}</strong>
+            ${active.payment_confirmed ? `<span style="color:#86efac; font-size:0.8rem; margin-left:8px;">✓ Paid (${active.payment_ref || "M-PESA"})</span>` : `<span style="color:var(--muted); font-size:0.78rem; margin-left:8px;">M-PESA Till ${state.settings.till_number || "842910"}</span>`}
+          </div>
+          <div style="display:flex; gap:8px;">
+            ${!active.payment_confirmed && !isEnded ? `<button class="btn-green btn-sm" onclick="confirmPayment('${active.trip_id}', ${fare})">Pay M-PESA Till</button>` : ""}
+            ${!isEnded ? `<button class="btn-red btn-sm" onclick="cancelTrip('${active.trip_id}')">Cancel Ride</button>` : ""}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderPassengerView() {
+      renderPassengerCabsList();
+      renderPassengerActiveRide();
+      renderPassengerMap();
+      renderChatInto("passChatLog");
+    }
+
+    function renderDriverMap() {
+      if (!drvMap || !drvLayer) return;
+      drvLayer.clearLayers();
+      (state.drivers || []).forEach(d => {
+        L.marker([d.lat, d.lon], { icon: cabIcon(d) })
+          .bindPopup(`<b>${d.driver_id}</b>: ${d.name} (${d.online ? "ONLINE" : "OFFLINE"})`).addTo(drvLayer);
+      });
+      const drvTrips = (state.trips || []).filter(t => t.driver_id === selectedDriverId && !["COMPLETED","CANCELLED","EXPIRED"].includes(t.status));
+      if (drvTrips[0] && drvTrips[0].origin_lat && drvTrips[0].dest_lat) {
+        const t = drvTrips[0];
+        L.polyline([[t.origin_lat, t.origin_lon], [t.dest_lat, t.dest_lon]], { color: "#38bdf8", weight: 4 }).addTo(drvLayer);
+        L.circleMarker([t.origin_lat, t.origin_lon], { radius: 8, color: "#22c55e", fillOpacity: 0.9 }).bindPopup(`Pickup: ${t.passenger}`).addTo(drvLayer);
+        L.circleMarker([t.dest_lat, t.dest_lon], { radius: 8, color: "#ef4444", fillOpacity: 0.9 }).bindPopup(`Drop-off: ${t.label}`).addTo(drvLayer);
+      }
+    }
+
+    function renderDriverView() {
+      const drv = (state.drivers || []).find(d => d.driver_id === selectedDriverId);
+      const btn = document.getElementById("btnDriverOnline");
+      const meta = document.getElementById("driverMetaBox");
+      if (drv) {
+        btn.textContent = drv.online ? "ONLINE — TAP TO GO OFFLINE" : "OFFLINE — TAP TO GO ONLINE";
+        btn.className = drv.online ? "btn-green" : "btn-red";
+        meta.innerHTML =
+          `<strong>${drv.name}</strong> • ${drv.vehicle_model} (<strong>${drv.plate}</strong>) • ★ ${drv.rating}<br/>` +
+          `Position: <code>${drv.lat.toFixed(5)}, ${drv.lon.toFixed(5)}</code> (${drv.road}) • Mode: <strong>${drv.net_mode}</strong>` +
+          (drv.is_hardware_terminal ? ` • <span class="tag-hw">LINKED TO PHYSICAL ESP32-S3 SIM800L TERMINAL</span>` : "");
+      }
+
+      const box = document.getElementById("driverTripsBox");
+      const myTrips = (state.trips || []).filter(t => t.driver_id === selectedDriverId).slice(0, 8);
+      if (myTrips.length === 0) {
+        box.innerHTML = `<div style="color:var(--muted); text-align:center; padding:18px;">No ride requests for <strong>${selectedDriverId}</strong> yet. Switch to <strong>Passenger</strong> tab to request this cab!</div>`;
+      } else {
+        box.innerHTML = myTrips.map(t => {
+          const fare = t.final_fare_kes > 0 ? t.final_fare_kes : t.est_fare_kes;
+          let btns = "";
+          if (t.status === "DISPATCHED") {
+            btns = `<button class="btn-green btn-sm" onclick="driverAction('${t.trip_id}','ACCEPT')">Accept Ride</button>
+                    <button class="btn-red btn-sm" onclick="driverAction('${t.trip_id}','CANCEL')">Decline</button>`;
+          } else if (t.status === "EN_ROUTE_PICKUP") {
+            btns = `<button class="btn-primary btn-sm" onclick="driverAction('${t.trip_id}','ARRIVED')">Arrived at Pickup</button>
+                    <button class="btn-red btn-sm" onclick="driverAction('${t.trip_id}','CANCEL')">Cancel</button>`;
+          } else if (t.status === "AT_PICKUP") {
+            btns = `<button class="btn-green btn-sm" onclick="driverAction('${t.trip_id}','START')">Verify PIN ${t.pickup_pin} &amp; Start Trip</button>
+                    <button class="btn-red btn-sm" onclick="driverAction('${t.trip_id}','CANCEL')">Cancel</button>`;
+          } else if (t.status === "IN_TRANSIT" || t.status === "S3_GEOFENCE" || t.status === "PAID") {
+            btns = `<button class="btn-green btn-sm" onclick="driverAction('${t.trip_id}','COMPLETE')">Complete &amp; Confirm</button>`;
+          }
+          return `<div style="background:#0c1425; border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin-bottom:9px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <strong>${t.label}</strong>
+              <span class="badge b-${t.status}">${t.status}</span>
+            </div>
+            <div style="font-size:0.78rem; color:var(--muted); margin:4px 0 8px;">
+              Rider: <strong style="color:#fff;">${t.passenger}</strong> (${t.phone || "—"}) • PIN <code>${t.pickup_pin}</code> • <strong style="color:#fde047;">KES ${Math.round(fare)}</strong>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">${btns}</div>
+          </div>`;
+        }).join("");
+      }
+      renderChatInto("drvChatLog");
+      if (currentRole === "driver") renderDriverMap();
+    }
+
+    function renderOpsMap() {
+      if (!opsMap || !opsLayer) return;
+      opsLayer.clearLayers();
+      (state.drivers || []).forEach(d => {
+        L.marker([d.lat, d.lon], { icon: cabIcon(d) })
+          .bindPopup(`<b>${d.driver_id}</b>: ${d.name} (${d.online ? "ONLINE" : "OFFLINE"})`).addTo(opsLayer);
+      });
+      (state.trips || []).slice(0, 6).forEach((t, idx) => {
+        if (t.origin_lat && t.dest_lat) {
+          const col = idx === 0 ? "#38bdf8" : "#64748b";
+          L.polyline([[t.origin_lat, t.origin_lon], [t.dest_lat, t.dest_lon]], { color: col, weight: idx === 0 ? 4 : 2, dashArray: "6 6" }).addTo(opsLayer);
+          L.circleMarker([t.origin_lat, t.origin_lon], { radius: 6, color: "#22c55e", fillOpacity: 0.9 }).bindPopup(`Pickup: ${t.passenger}`).addTo(opsLayer);
+          L.circleMarker([t.dest_lat, t.dest_lon], { radius: 6, color: "#ef4444", fillOpacity: 0.9 }).bindPopup(`Drop-off: ${t.label}`).addTo(opsLayer);
+          if (idx === 0) L.circle([t.dest_lat, t.dest_lon], { radius: 400, color: "#00d4b8", weight: 2, fillOpacity: 0.08 }).addTo(opsLayer);
+        }
+      });
+      (state.hazards || []).forEach(h => {
+        L.circleMarker([h.lat, h.lon], { radius: 8, color: "#f59e0b", fillColor: "#f59e0b", fillOpacity: 0.85 })
+          .bindPopup(`<b>${h.hazard_type}</b><br/>${h.road}`).addTo(opsLayer);
+      });
+      (state.sos_alerts || []).filter(s => s.status === "ACTIVE").forEach(s => {
+        L.circleMarker([s.lat, s.lon], { radius: 11, color: "#fff", fillColor: "#ef4444", fillOpacity: 1 })
+          .bindPopup(`<b>S4 SOS ALERT #${s.id}</b><br/>${s.road}`).addTo(opsLayer);
+      });
+    }
+
+    function renderChatInto(elemId) {
+      const cl = document.getElementById(elemId);
+      if (!cl) return;
+      const msgs = (state.messages || []).slice().reverse();
+      if (msgs.length === 0) {
+        cl.innerHTML = `<div style="color:var(--muted); font-size:0.79rem; text-align:center; padding:12px;">No messages yet.</div>`;
+        return;
+      }
+      cl.innerHTML = msgs.map(m => {
+        const isPass = m.direction === "PASSENGER->DRIVER";
+        return `<div class="msg ${isPass ? "passenger" : "driver"}">
+          <div class="meta">${m.sender} • ${m.event_type} • ${m.created_at.slice(11,19)}Z</div>
+          <div>${m.body}</div>
+        </div>`;
+      }).join("");
+      cl.scrollTop = cl.scrollHeight;
+    }
+
+    function renderAll() {
+      populateLandmarksOnce();
+      populateUsersAndDrivers();
+
+      const m = state.mqtt || {};
+      document.getElementById("mqttPill").className = "pill " + (m.connected ? "ok" : "warn");
+      document.getElementById("mqttText").textContent = m.connected ? `MQTT LIVE` : `MQTT…`;
+
+      const set = state.settings || {};
+      document.getElementById("tillPill").textContent = `TILL ${set.till_number || "842910"} • RECEIPT-ONLY`;
+      document.getElementById("autoAckToggle").checked = !!set.auto_mpesa_ack;
+
+      const cab01 = (state.drivers || []).find(d => d.is_hardware_terminal) || { online: set.driver_online !== false };
+      document.getElementById("cabPill").className = "pill " + (cab01.online ? "ok" : "warn");
+      document.getElementById("cabText").textContent = cab01.online ? "CAB-01 (ESP32) ONLINE" : "CAB-01 OFFLINE";
+
+      // SOS Banner
+      const activeSos = (state.sos_alerts || []).find(s => s.status === "ACTIVE");
+      const banner = document.getElementById("sosBanner");
+      if (activeSos) {
+        banner.classList.add("active");
+        banner.dataset.sosId = activeSos.id;
+        document.getElementById("sosBannerText").textContent = `Trip ${activeSos.trip_id} on ${activeSos.road} (${activeSos.lat.toFixed(5)}, ${activeSos.lon.toFixed(5)})`;
+      } else {
+        banner.classList.remove("active");
+      }
+
+      // Ops KPIs
+      const onlineCabs = (state.drivers || []).filter(d => d.online).length;
+      document.getElementById("kCabs").textContent = `${onlineCabs}/${(state.drivers || []).length}`;
+      const st = state.stats || {};
+      document.getElementById("kTrips").textContent = st.trips_total ?? 0;
+      document.getElementById("kPaid").textContent = `${st.trips_paid ?? 0} settled`;
+      document.getElementById("kEarned").textContent = `KES ${Math.round(st.earned_kes || 0)}`;
+      document.getElementById("kHazards").textContent = st.active_hazards ?? 0;
+      document.getElementById("kSos").textContent = st.active_sos ?? 0;
+      const totB = (st.mqtt_bytes_in || 0) + (st.mqtt_bytes_out || 0);
+      document.getElementById("kBytes").textContent = totB >= 1024 ? `${(totB/1024).toFixed(1)} KB` : `${totB} B`;
+      document.getElementById("kPackets").textContent = `${st.mqtt_packets_total ?? 0} pkts`;
+
+      // Ops Trips Table
+      const tb = document.getElementById("tripsBody");
+      if (!state.trips || state.trips.length === 0) {
+        tb.innerHTML = `<tr><td colspan="6" style="color:var(--muted); text-align:center; padding:16px;">No trips yet.</td></tr>`;
+      } else {
+        tb.innerHTML = state.trips.map(t => {
+          const fare = t.final_fare_kes > 0 ? t.final_fare_kes : t.est_fare_kes;
+          const isTerm = ["CANCELLED","EXPIRED","COMPLETED"].includes(t.status);
+          let action = "";
+          if (t.status === "CANCELLED" || t.status === "EXPIRED") {
+            action = `<span style="color:#fca5a5; font-size:0.73rem;">${t.cancel_reason || t.status}</span>`;
+          } else if (t.payment_confirmed) {
+            action = `<span style="color:#86efac; font-size:0.74rem;">Verified</span>`;
+          } else {
+            action = `<div style="display:flex; gap:5px; flex-wrap:wrap;">
+              <button class="btn-green btn-sm" onclick="confirmPayment('${t.trip_id}', ${fare})">Confirm Till</button>
+              ${isTerm ? "" : `<button class="btn-red btn-sm" onclick="cancelTrip('${t.trip_id}')">Cancel</button>`}
+            </div>`;
+          }
+          return `<tr>
+            <td><code>${t.trip_id}</code></td>
+            <td><strong>${t.label}</strong><br/><span style="color:var(--muted); font-size:0.73rem;">${t.passenger} → ${t.driver_id || "CAB-01"}</span></td>
+            <td><span class="badge b-${t.status}">${t.status}</span></td>
+            <td>KES ${Math.round(fare)}</td>
+            <td><code>${t.payment_ref || "—"}</code></td>
+            <td>${action}</td>
+          </tr>`;
+        }).join("");
+      }
+
+      // Hazards
+      const hl = document.getElementById("hazardsList");
+      hl.innerHTML = (!state.hazards || state.hazards.length === 0)
+        ? `<div style="color:var(--muted); font-size:0.78rem;">No active roadblocks.</div>`
+        : state.hazards.map(h => `<div style="display:flex; justify-content:space-between; align-items:center; background:#0c1425; border:1px solid var(--border); padding:6px 10px; border-radius:8px; font-size:0.79rem;">
+            <span><strong style="color:#fbbf24;">${h.hazard_type}</strong> — ${h.road}</span>
+            <button class="btn-red btn-sm" onclick="clearHazard('${h.hazard_id}')">Clear</button>
+          </div>`).join("");
+
+      // Telemetry
+      document.getElementById("telemetryLog").innerHTML = (state.telemetry || []).map(e => `
+        <div class="log-item">
+          <span class="dir-${e.direction}">${e.direction}</span>
+          <span>${e.payload_bytes}B</span>
+          <span style="color:#93c5fd;">${e.topic}</span>
+          <span style="color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${e.payload_json}</span>
+        </div>`).join("");
+
+      renderPassengerView();
+      renderDriverView();
+      if (currentRole === "ops") renderOpsMap();
+    }
+
+    async function refreshDashboard() {
+      const r = await fetch(`/api/dashboard?lat=${pickupPt.lat}&lon=${pickupPt.lon}`);
+      state = await r.json();
+      renderAll();
+    }
+
+    function toggleNewUserForm() {
+      const b = document.getElementById("newUserBox");
+      b.style.display = b.style.display === "none" ? "block" : "none";
+    }
+
+    async function registerUser() {
+      const name = document.getElementById("newUserName").value.trim();
+      const phone = document.getElementById("newUserPhone").value.trim();
+      if (!name || !phone) { showToast("Enter passenger name and phone"); return; }
+      const r = await fetch("/api/users", {
+        method: "POST", headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({ name, phone })
+      });
+      const d = await r.json();
+      if (d.ok) {
+        selectedUserId = d.user.user_id;
+        document.getElementById("newUserName").value = "";
+        document.getElementById("newUserPhone").value = "";
+        document.getElementById("newUserBox").style.display = "none";
+        showToast(`Signed in as ${d.user.name}`);
+        refreshDashboard();
+      }
+    }
+
+    function toggleNewDriverForm() {
+      const b = document.getElementById("newDriverBox");
+      b.style.display = b.style.display === "none" ? "block" : "none";
+    }
+
+    async function registerDriver() {
+      const name = document.getElementById("newDrvName").value.trim();
+      const phone = document.getElementById("newDrvPhone").value.trim();
+      const vehicle_model = document.getElementById("newDrvModel").value.trim() || "Toyota Axio • White";
+      const plate = document.getElementById("newDrvPlate").value.trim() || "KDP 101A";
+      if (!name || !phone) { showToast("Enter driver name and phone"); return; }
+      const r = await fetch("/api/drivers", {
+        method: "POST", headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({ name, phone, vehicle_model, plate, online: true })
+      });
+      const d = await r.json();
+      if (d.ok) {
+        selectedDriverId = d.driver.driver_id;
+        document.getElementById("newDriverBox").style.display = "none";
+        showToast(`Registered ${d.driver.driver_id} (${d.driver.name})`);
+        refreshDashboard();
+      }
+    }
+
+    async function toggleSelectedDriverOnline() {
+      const drv = (state.drivers || []).find(d => d.driver_id === selectedDriverId);
+      if (!drv) return;
+      await fetch(`/api/drivers/${encodeURIComponent(selectedDriverId)}`, {
+        method: "PATCH",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({ online: !drv.online })
+      });
+      showToast(`${selectedDriverId} is now ${!drv.online ? "ONLINE" : "OFFLINE"}`);
+      refreshDashboard();
+    }
+
+    async function requestSelectedCab(driverId) {
+      const curU = (state.users || []).find(u => u.user_id === selectedUserId);
+      const est = estimateLocal();
+      const body = {
+        user_id: curU ? curU.user_id : "",
+        passenger: curU ? curU.name : "Nairobi Rider",
+        phone: curU ? curU.phone : "+254 711 408 920",
+        driver_id: driverId || "",
+        pickup_label: pickupPt.label,
+        dropoff_label: dropoffPt.label,
+        origin_lat: pickupPt.lat,
+        origin_lon: pickupPt.lon,
+        dest_lat: dropoffPt.lat,
+        dest_lon: dropoffPt.lon,
+        est_dist_km: est.km,
+        est_fare_kes: est.fare,
+      };
+      const r = await fetch("/api/trips/request", {
+        method: "POST", headers: {"Content-Type":"application/json"},
+        body: JSON.stringify(body)
+      });
+      const d = await r.json();
+      if (d.ok) {
+        showToast(`Ride ${d.trip.trip_id} sent to ${d.trip.driver_id} (PIN ${d.trip.pickup_pin})!`);
+        refreshDashboard();
+      }
+    }
+
+    async function driverAction(tripId, action) {
+      const r = await fetch(`/api/drivers/${encodeURIComponent(selectedDriverId)}/trips/${encodeURIComponent(tripId)}/action`, {
+        method: "POST", headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({ action })
+      });
+      const d = await r.json();
+      if (d.ok) {
+        showToast(`${selectedDriverId}: ${action} -> ${d.trip.status}`);
+        refreshDashboard();
+      }
+    }
+
+    function sendPassQuick(txt) {
+      document.getElementById("passMsgBody").value = txt;
+      sendPassMsg();
+    }
+
+    async function sendPassMsg() {
+      const curU = (state.users || []).find(u => u.user_id === selectedUserId);
+      const msg = document.getElementById("passMsgBody").value.trim();
+      if (!msg) return;
+      const r = await fetch("/api/messages/send", {
+        method: "POST", headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({ sender: curU ? curU.name : "Passenger", msg })
+      });
+      const d = await r.json();
+      if (d.ok) {
+        document.getElementById("passMsgBody").value = "";
+        showToast("Message sent to cab terminal!");
+        refreshDashboard();
+      }
+    }
+
+    function onPresetChange() {
+      const p = (state.presets || {})[document.getElementById("presetSel").value];
+      if (p) document.getElementById("dispFare").value = p.est_fare_kes;
+    }
+
+    async function dispatchRide() {
+      const body = {
+        preset: document.getElementById("presetSel").value,
+        passenger: document.getElementById("dispPassenger").value.trim() || "Nairobi Rider",
+        phone: document.getElementById("dispPhone").value.trim(),
+        est_fare_kes: parseFloat(document.getElementById("dispFare").value) || 300,
+      };
+      const r = await fetch("/api/trips/dispatch", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(body) });
+      const d = await r.json();
+      if (d.ok) { showToast(`Dispatched ${d.trip.trip_id} via MQTT!`); refreshDashboard(); }
+    }
+
+    async function confirmPayment(tripId, fare) {
+      const r = await fetch(`/api/trips/${encodeURIComponent(tripId)}/confirm-payment`, {
+        method: "POST", headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({ fare_kes: fare, method: "M-PESA_TILL" })
+      });
+      const d = await r.json();
+      if (d.ok) { showToast(`Receipt-only ACK ${d.payment_ack.receipt} sent!`); refreshDashboard(); }
+    }
+
+    async function cancelTrip(tripId) {
+      const r = await fetch(`/api/trips/${encodeURIComponent(tripId)}/cancel`, {
+        method: "POST", headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({ by: "PASSENGER", reason: "Passenger cancelled ride" })
+      });
+      const d = await r.json();
+      if (d.ok) { showToast(`Cancelled ${tripId}`); refreshDashboard(); }
+    }
+
+    async function addHazard() {
+      const body = {
+        lat: parseFloat(document.getElementById("hzLat").value),
+        lon: parseFloat(document.getElementById("hzLon").value),
+        road: document.getElementById("hzRoad").value.trim() || "Nairobi Road",
+        hazard_type: document.getElementById("hzType").value,
+      };
+      const r = await fetch("/api/hazards", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(body) });
+      const d = await r.json();
+      if (d.ok) { showToast(`Published ${body.hazard_type} on ${body.road}`); refreshDashboard(); }
+    }
+
+    async function clearHazard(id) {
+      await fetch(`/api/hazards/${encodeURIComponent(id)}`, { method: "DELETE" });
+      showToast(`Cleared hazard ${id}`);
+      refreshDashboard();
+    }
+
+    async function resolveActiveSos() {
+      const id = document.getElementById("sosBanner").dataset.sosId;
+      if (!id) return;
+      await fetch(`/api/sos/${id}/resolve`, { method: "POST" });
+      showToast(`SOS Alert #${id} resolved`);
+      refreshDashboard();
+    }
+
+    document.getElementById("autoAckToggle").addEventListener("change", async (e) => {
+      await fetch("/api/settings", {
+        method: "PATCH", headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({ auto_mpesa_ack: e.target.checked })
+      });
+      showToast(`Auto M-PESA Till ACK ${e.target.checked ? "ENABLED" : "PAUSED"}`);
+      refreshDashboard();
+    });
+
+    async function connectSSE() {
+      try {
+        const health = await (await fetch("/api/health")).json();
+        if (health.polling) { setInterval(refreshDashboard, 5000); return; }
+      } catch (_) { setInterval(refreshDashboard, 5000); return; }
+      const es = new EventSource("/api/stream");
+      ["trip", "payment", "message", "sos", "hazards", "telemetry", "mqtt_status", "settings", "driver", "user"].forEach(ev => {
+        es.addEventListener(ev, () => refreshDashboard());
+      });
+      es.onerror = () => { setTimeout(() => refreshDashboard(), 3000); };
+    }
+
+    initMaps();
+    if (location.pathname === "/driver") switchRole("driver");
+    else if (location.pathname === "/ops") switchRole("ops");
+    refreshDashboard();
+    connectSSE();
+  </script>
+</body>
+</html>
