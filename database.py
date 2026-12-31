@@ -717,6 +717,15 @@ class DispatchDB:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    def list_passenger_trips(self, user_id: str, limit: int = 50) -> List[Dict[str, Any]]:
+        # A passenger's history must not disappear behind other users' global activity.
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM trips WHERE user_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                (user_id, limit),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
     def record_trip_status_event(self, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         event = str(payload.get("event") or "STATUS")
         driver_id = str(payload.get("driver_id") or "CAB-01")

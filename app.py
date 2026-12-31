@@ -16,6 +16,7 @@ import queue
 import sys
 import threading
 import time
+from uuid import uuid4
 from pathlib import Path
 from typing import Any, Dict, Optional, Set
 
@@ -148,6 +149,7 @@ def create_app(
             "users": db.list_users(),
             "drivers": db.list_drivers(near_lat=near_lat, near_lon=near_lon),
             "trips": db.list_trips(limit=30),
+            "passenger_trips": db.list_passenger_trips(request.args.get("user_id", "")),
             "messages": db.list_messages(limit=50),
             "hazards": db.list_hazards(active_only=True),
             "sos_alerts": db.list_sos_alerts(limit=20),
@@ -307,7 +309,7 @@ def create_app(
             label = str(body.get("label") or p["label"])
             est_dist_km = float(body["est_dist_km"]) if body.get("est_dist_km") is not None else float(p["est_dist_km"])
             est_fare_kes = float(body["est_fare_kes"]) if body.get("est_fare_kes") is not None else float(p["est_fare_kes"])
-            trip_id = str(body.get("trip_id") or f"{p['trip_id']}-{int(time.time()) % 1000:03d}")
+            trip_id = str(body.get("trip_id") or f"{p['trip_id']}-{uuid4().hex[:12]}")
         else:
             if any(body.get(k) is None for k in ("origin_lat", "origin_lon", "dest_lat", "dest_lon")):
                 return jsonify({"error": "Provide either preset (trip1..trip5) or origin/dest lat & lon."}), 400
@@ -320,7 +322,7 @@ def create_app(
             label = str(body.get("label") or default_lbl)
             est_dist_km = float(body["est_dist_km"]) if body.get("est_dist_km") is not None else calc_km
             est_fare_kes = float(body["est_fare_kes"]) if body.get("est_fare_kes") is not None else calc_fare
-            trip_id = str(body.get("trip_id") or f"TR-REQ-{int(time.time()) % 10000:04d}")
+            trip_id = str(body.get("trip_id") or f"TR-REQ-{uuid4().hex[:12]}")
 
         preferred_drv = str(body.get("driver_id") or "").strip() or None
         assigned_driver = db.pick_available_driver(olat, olon, preferred_driver_id=preferred_drv)

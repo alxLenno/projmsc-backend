@@ -365,7 +365,7 @@
 
           <div class="card" id="activeRideCard">
             <div class="card-hd">
-              <span>Your Active Ride Status</span>
+              <span>Your Latest Ride Status</span>
               <span id="activeRideBadge" class="badge b-DISPATCHED" style="display:none;">DISPATCHED</span>
             </div>
             <div class="card-bd" id="activeRideBody">
@@ -430,8 +430,9 @@
 
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
                 <strong style="font-size:0.84rem;">Nearby Cabs (<span id="availCabCount">0</span> online)</strong>
-                <button class="btn-green btn-sm" onclick="requestSelectedCab(null)">Request Nearest Cab</button>
+                <button id="requestNearestButton" class="btn-green btn-sm" onclick="requestSelectedCab(null)">Request Nearest Cab</button>
               </div>
+              <div id="bookingStatus" role="status" aria-live="polite" style="color:var(--muted); margin-bottom:8px;">Choose your route, then request a cab below.</div>
               <div id="nearbyCabsList" class="cab-list"></div>
             </div>
           </div>
@@ -652,6 +653,13 @@
     let dropoffPt = { lat: -1.26085, lon: 36.80190, label: "Westlands (Sarit Centre)" };
     let selectedCabId = "CAB-01";
     let selectedUserId = "USR-01";
+    let bookingPending = false;
+    let dashboardRequestSeq = 0;
+    function bookingStatus(message, error = false) {
+      const el = document.getElementById("bookingStatus");
+      el.textContent = message;
+      el.style.color = error ? "#fca5a5" : "var(--muted)";
+    }
     let selectedDriverId = "CAB-01";
 
     let passMap = null, passLayer = null;
@@ -722,6 +730,7 @@
           document.getElementById("dropoffSel").value = "__custom__";
           showToast(`Drop-off set to ${lat}, ${lon}`);
         }
+        bookingStatus("Route updated. Press Request Nearest Cab to send a new request.");
         renderPassengerView();
       });
     }
@@ -779,6 +788,7 @@
       if (!lm) return;
       if (which === "pickup") pickupPt = { lat: lm.lat, lon: lm.lon, label: lm.name };
       else dropoffPt = { lat: lm.lat, lon: lm.lon, label: lm.name };
+      bookingStatus("Route updated. Press Request Nearest Cab to send a new request.");
       renderPassengerView();
     }
 
@@ -802,7 +812,9 @@
       selectedUserId = document.getElementById("userSelect").value;
       const curU = (state.users || []).find(u => u.user_id === selectedUserId);
       document.getElementById("userPhoneDisplay").value = curU ? curU.phone : "";
+      bookingStatus("Choose your route, then request a cab below.");
       renderPassengerView();
+      refreshDashboard();
     }
 
     function renderPassengerMap() {
@@ -848,6 +860,9 @@
         return { ...d, dist_km: dk, eta_min: eta };
       }).sort((a, b) => ((a.online && !a.busy) ? 0 : 1) - ((b.online && !b.busy) ? 0 : 1) || a.dist_km - b.dist_km);
 
+      const nearest = document.getElementById("requestNearestButton");
+      nearest.disabled = bookingPending;
+      nearest.textContent = bookingPending ? "Sending request…" : "Request Nearest Cab";
       const availCount = cabs.filter(c => c.online && !c.busy).length;
       document.getElementById("availCabCount").textContent = availCount;
 
@@ -875,10 +890,10 @@
 
     function renderPassengerActiveRide() {
       const curU = (state.users || []).find(u => u.user_id === selectedUserId);
-      const myTrips = (state.trips || []).filter(t =>
-        (curU && (t.user_id === curU.user_id || t.passenger === curU.name)) || !curU
+      const myTrips = (state.passenger_trips || state.trips || []).filter(t =>
+        curU && (t.user_id === curU.user_id || (!t.user_id && t.passenger === curU.name))
       );
-      const active = myTrips[0];
+      const active = myTrips.find(t => !["COMPLETED", "CANCELLED", "EXPIRED"].includes(t.status)) || myTrips[0];
       const badge = document.getElementById("activeRideBadge");
       const body = document.getElementById("activeRideBody");
 
@@ -1140,11 +1155,16 @@
     }
 
     async function refreshDashboard() {
+      const requestSeq = ++dashboardRequestSeq;
+      const userId = selectedUserId;
       try {
-        const r = await fetch(`/api/dashboard?lat=${pickupPt.lat}&lon=${pickupPt.lon}`, {cache: "no-store", signal: AbortSignal.timeout(8000)});
+        const r = await fetch(`/api/dashboard?lat=${pickupPt.lat}&lon=${pickupPt.lon}&user_id=${encodeURIComponent(userId)}`, {cache: "no-store", signal: AbortSignal.timeout(8000)});
         if (!r.ok) throw new Error("Dashboard unavailable");
-        state = await r.json();
+        const nextState = await r.json();
+        if (requestSeq !== dashboardRequestSeq || userId !== selectedUserId) return;
+        state = nextState;
       } catch (_) {
+        if (requestSeq !== dashboardRequestSeq || userId !== selectedUserId) return;
         state.drivers = (state.drivers || []).map(d => ({...d, online: 0, available: false}));
       }
       renderAll();
@@ -1211,7 +1231,10 @@
     }
 
     async function requestSelectedCab(driverId) {
+      if (bookingPending) return;
       const curU = (state.users || []).find(u => u.user_id === selectedUserId);
+      if (!curU) { bookingStatus("Select a passenger profile before booking.", true); return; }
+      const bookingUserId = curU.user_id;
       const est = estimateLocal();
       const body = {
         user_id: curU ? curU.user_id : "",
@@ -1227,14 +1250,32 @@
         est_dist_km: est.km,
         est_fare_kes: est.fare,
       };
-      const r = await fetch("/api/trips/request", {
-        method: "POST", headers: {"Content-Type":"application/json"},
-        body: JSON.stringify(body)
-      });
-      const d = await r.json();
-      if (d.ok) {
-        showToast(`Ride ${d.trip.trip_id} sent to ${d.trip.driver_id} (PIN ${d.trip.pickup_pin})!`);
-        refreshDashboard();
+      bookingPending = true;
+      bookingStatus("Sending your ride request…");
+      renderPassengerCabsList();
+      try {
+        const r = await fetch("/api/trips/request", {
+          method: "POST", headers: {"Content-Type":"application/json"},
+          body: JSON.stringify(body), signal: AbortSignal.timeout(15000)
+        });
+        const d = await r.json();
+        if (!r.ok || !d.ok) throw new Error(d.error || "Unable to book this ride. Please try again.");
+        if (selectedUserId === bookingUserId) {
+          state.passenger_trips = [d.trip, ...(state.passenger_trips || []).filter(t => t.trip_id !== d.trip.trip_id)];
+          bookingStatus(`Request sent for ${d.trip.label}. Waiting for ${d.trip.driver_id} to accept.`);
+          renderPassengerActiveRide();
+        }
+        showToast(`Ride ${d.trip.trip_id} sent to ${d.trip.driver_id}!`);
+        await refreshDashboard();
+      } catch (error) {
+        const message = error.name === "TimeoutError" || error.name === "AbortError"
+          ? "Request confirmation timed out. Refresh your latest ride before trying again."
+          : (error.message || "Connection failed. Please try again.");
+        if (selectedUserId === bookingUserId) bookingStatus(message, true);
+        showToast(message);
+      } finally {
+        bookingPending = false;
+        renderPassengerCabsList();
       }
     }
 
