@@ -50,3 +50,10 @@ class DriverPresenceTests(unittest.TestCase):
         self.assertFalse(d["available"])
         self.client.patch("/api/drivers/CAB-NEW",json={"online":True})
         self.assertTrue(self.db.get_driver("CAB-NEW")["available"])
+
+    def test_cancelled_dispatch_is_not_replayed_on_reconnect(self):
+        self.db.record_driver_presence("CAB-01")
+        response=self.client.post("/api/trips/request",json={"preset":"trip1","trip_id":"TR-OLD"})
+        self.assertEqual(response.status_code,200)
+        self.client.post("/api/trips/TR-OLD/cancel",json={"by":"PASSENGER"})
+        self.assertFalse(any(r["topic"]=="uon/cab/nav/dispatch" for r in self.db.pending_mqtt()))

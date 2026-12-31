@@ -950,7 +950,19 @@ class DispatchDB:
 
     def pending_mqtt(self, limit: int = 20) -> List[Dict[str, Any]]:
         with self._lock:
-            return [dict(row) for row in self._conn.execute("SELECT * FROM mqtt_outbox ORDER BY id LIMIT ?", (limit,))]
+            rows = [dict(row) for row in self._conn.execute("SELECT * FROM mqtt_outbox ORDER BY id LIMIT ?", (limit,))]
+            pending = []
+            for row in rows:
+                if row["topic"] == "uon/cab/nav/dispatch":
+                    try:
+                        trip = self.get_trip(json.loads(row["payload"])["trip_id"])
+                    except (ValueError, KeyError, TypeError):
+                        trip = None
+                    if not trip or trip["status"] != "DISPATCHED":
+                        self.ack_mqtt([row["id"]])
+                        continue
+                pending.append(row)
+            return pending
 
     def ack_mqtt(self, ids: List[int]) -> None:
         if not ids or len(ids) > 100 or any(type(i) is not int or i <= 0 for i in ids):
