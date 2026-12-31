@@ -429,7 +429,7 @@
               </div>
 
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                <strong style="font-size:0.84rem;">Nearby Cabs (<span id="availCabCount">0</span> online)</strong>
+                <strong style="font-size:0.84rem;">Nearby Cabs (<span id="availCabCount">0</span> available)</strong>
                 <button id="requestNearestButton" class="btn-green btn-sm" onclick="requestSelectedCab(null)">Request Nearest Cab</button>
               </div>
               <div id="bookingStatus" role="status" aria-live="polite" style="color:var(--muted); margin-bottom:8px;">Choose your route, then request a cab below.</div>
@@ -864,9 +864,13 @@
       nearest.disabled = bookingPending;
       nearest.textContent = bookingPending ? "Sending request…" : "Request Nearest Cab";
       const availCount = cabs.filter(c => c.online && !c.busy).length;
+      const busyOnlineCount = (state.drivers || []).filter(d => d.online && d.busy).length;
       document.getElementById("availCabCount").textContent = availCount;
 
       const el = document.getElementById("nearbyCabsList");
+      const emptyMsg = busyOnlineCount > 0
+        ? `<p class="muted">${busyOnlineCount} online driver${busyOnlineCount === 1 ? " is" : "s are"} currently on a trip — available again automatically at the 400m drop-off geofence.</p>`
+        : '<p class="muted">No online drivers available right now.</p>';
       el.innerHTML = cabs.length ? cabs.map(c => {
         const isAvail = c.online && !c.busy;
         const selCls = c.driver_id === selectedCabId ? "selected" : "";
@@ -884,7 +888,7 @@
               : `<button class="btn-ghost btn-sm" disabled style="opacity:0.45; cursor:not-allowed;">${c.busy ? "Busy" : "Off"}</button>`}
           </div>
         </div>`;
-      }).join("") : '<p class="muted">No online drivers available right now.</p>';
+      }).join("") : emptyMsg;
       if (!cabs.some(c => c.driver_id === selectedCabId)) selectedCabId = "";
     }
 
@@ -893,7 +897,7 @@
       const myTrips = (state.passenger_trips || state.trips || []).filter(t =>
         curU && (t.user_id === curU.user_id || (!t.user_id && t.passenger === curU.name))
       );
-      const active = myTrips.find(t => !["COMPLETED", "CANCELLED", "EXPIRED"].includes(t.status)) || myTrips[0];
+      const active = myTrips[0];
       const badge = document.getElementById("activeRideBadge");
       const body = document.getElementById("activeRideBody");
 
@@ -1073,9 +1077,12 @@
       document.getElementById("tillPill").textContent = `TILL ${set.till_number || "842910"} • RECEIPT-ONLY`;
       document.getElementById("autoAckToggle").checked = !!set.auto_mpesa_ack;
 
-      const cab01 = (state.drivers || []).find(d => d.is_hardware_terminal) || { online: set.driver_online !== false };
-      document.getElementById("cabPill").className = "pill " + (cab01.online ? "ok" : "warn");
-      document.getElementById("cabText").textContent = cab01.online ? "CAB-01 (ESP32) ONLINE" : "CAB-01 OFFLINE";
+      const cab01 = (state.drivers || []).find(d => d.is_hardware_terminal) || { online: set.driver_online !== false, busy: 0 };
+      const cabPillCls = !cab01.online ? "warn" : (cab01.busy ? "warn" : "ok");
+      const cabPillTxt = !cab01.online ? "CAB-01 OFFLINE"
+                       : (cab01.busy ? "CAB-01 (ESP32) ON TRIP" : "CAB-01 (ESP32) ONLINE");
+      document.getElementById("cabPill").className = "pill " + cabPillCls;
+      document.getElementById("cabText").textContent = cabPillTxt;
 
       // SOS Banner
       const activeSos = (state.sos_alerts || []).find(s => s.status === "ACTIVE");

@@ -746,6 +746,22 @@ class DispatchDB:
             self.update_driver_state(driver_id, online=True, busy=busy, active_trip_id=active_id,
                                      lat=payload.get("lat"), lon=payload.get("lon"),
                                      road=payload.get("road"), net_mode=payload.get("net"))
+            if busy is False and active_id == "":
+                # If the device explicitly reports idle (no active ride), close any orphaned pre-trip
+                # pickup states (EN_ROUTE_PICKUP / AT_PICKUP) that were abandoned across a reboot/flash.
+                # Leave DISPATCHED (waiting in queue) and IN_TRANSIT (unpaid ride audit) untouched.
+                with self._lock:
+                    self._conn.execute(
+                        """
+                        UPDATE trips
+                        SET status='CANCELLED',
+                            cancel_reason='Driver returned to standby',
+                            updated_at=?
+                        WHERE driver_id=? AND status IN ('EN_ROUTE_PICKUP', 'AT_PICKUP')
+                        """,
+                        (now_iso(), driver_id),
+                    )
+                    self._conn.commit()
             if event == "DRIVER_ONLINE":
                 self.update_settings(driver_online=True)
             return None
@@ -772,6 +788,17 @@ class DispatchDB:
             eff_driver = existing.get("driver_id") or driver_id
             if event == "S1_START":
                 dist_m = float(payload.get("dist_m", 0.0))
+                # Close any older unstarted pickup left behind on this driver so only one pickup is active
+                self._conn.execute(
+                    """
+                    UPDATE trips
+                    SET status='CANCELLED',
+                        cancel_reason='Superseded by new trip',
+                        updated_at=?
+                    WHERE driver_id=? AND trip_id<>? AND status IN ('EN_ROUTE_PICKUP', 'AT_PICKUP')
+                    """,
+                    (ts, eff_driver, trip_id),
+                )
                 self._conn.execute(
                     "UPDATE trips SET status='EN_ROUTE_PICKUP', est_dist_km=CASE WHEN ?>0 THEN ?/1000.0 ELSE est_dist_km END, updated_at=? WHERE trip_id=?",
                     (dist_m, dist_m, ts, trip_id),
@@ -884,6 +911,19 @@ class DispatchDB:
                 """,
                 (dist_m, fare_kes, road, ts, trip_id),
             )
+            trip_row = self.get_trip(trip_id)
+            eff_driver = (trip_row.get("driver_id") if trip_row else None) or str(payload.get("driver_id") or "CAB-01")
+            # Entering the 400m S3 drop-off geofence wakes the driver online and ready for next back-to-back ride!
+            self.record_driver_presence(eff_driver, True)
+            self.update_driver_state(
+                eff_driver,
+                online=True,
+                busy=False,
+                lat=lat if lat != 0.0 else None,
+                lon=lon if lon != 0.0 else None,
+                road=road or None,
+                active_trip_id="",
+            )
             self._conn.commit()
             return self.get_trip(trip_id)  # type: ignore[return-value]
 
@@ -923,6 +963,8 @@ class DispatchDB:
                 """,
                 (settled_fare, ref, method, ts, trip_id),
             )
+            eff_driver = trip.get("driver_id") or "CAB-01"
+            self.update_driver_state(eff_driver, busy=False, active_trip_id="")
             self._conn.commit()
             return self.get_trip(trip_id)  # type: ignore[return-value]
 
