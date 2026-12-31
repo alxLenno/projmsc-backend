@@ -1,0 +1,52 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from app import create_app
+from database import DispatchDB
+from mqtt_bridge import TOPIC_STATUS
+
+class DriverPresenceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.app = create_app(db_path=Path(self.tmp.name)/"test.db", start_mqtt=False)
+        self.db = self.app.config["DISPATCH_DB"]
+        self.client = self.app.test_client()
+    def tearDown(self):
+        self.app.config["MQTT_BRIDGE"].stop()
+        self.db.close()
+        self.tmp.cleanup()
+    def test_seeded_drivers_are_not_available(self):
+        self.assertFalse(any(d["online"] for d in self.db.list_drivers()))
+        r=self.client.post("/api/trips/request", json={"preset":"trip1"})
+        self.assertEqual(r.status_code,409)
+        self.assertEqual(self.db.list_trips(),[])
+        self.assertEqual(self.db.pending_mqtt(),[])
+    def test_presence_expires_despite_unrelated_edits(self):
+        with patch("database.time.time",return_value=1000):
+            self.db.record_driver_presence("CAB-01")
+            self.assertTrue(self.db.get_driver("CAB-01")["available"])
+        with patch("database.time.time",return_value=1091):
+            self.db.update_driver_state("CAB-01",road="edited")
+            self.assertFalse(self.db.get_driver("CAB-01")["online"])
+            self.assertIsNone(self.db.pick_available_driver(0,0))
+    def test_preferred_offline_or_busy_driver_is_rejected(self):
+        self.db.record_driver_presence("CAB-01")
+        self.assertIsNone(self.db.pick_available_driver(0,0,"CAB-02"))
+        self.db.update_driver_state("CAB-01",busy=True)
+        self.assertIsNone(self.db.pick_available_driver(0,0,"CAB-01"))
+        self.assertIsNone(self.db.pick_available_driver(0,0))
+    def test_heartbeat_updates_presence_and_position_without_fake_trip(self):
+        mqtt=self.app.config["MQTT_BRIDGE"]
+        mqtt.handle_incoming(TOPIC_STATUS,json.dumps({"event":"DRIVER_HEARTBEAT","driver_id":"CAB-01","lat":-1.2,"lon":36.8}))
+        self.assertTrue(self.db.get_driver("CAB-01")["available"])
+        self.assertEqual(self.db.get_driver("CAB-01")["lat"],-1.2)
+        self.assertEqual(self.db.list_trips(),[])
+        mqtt.handle_incoming(TOPIC_STATUS,json.dumps({"event":"DRIVER_OFFLINE","driver_id":"CAB-01"}))
+        self.assertFalse(self.db.get_driver("CAB-01")["available"])
+    def test_registration_does_not_prove_presence(self):
+        d=self.db.upsert_driver("Test","","Test","TEST",driver_id="CAB-NEW")
+        self.assertFalse(d["available"])
+        self.client.patch("/api/drivers/CAB-NEW",json={"online":True})
+        self.assertTrue(self.db.get_driver("CAB-NEW")["available"])

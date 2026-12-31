@@ -817,8 +817,8 @@
         .bindPopup(`<b>Drop-off</b><br/>${dropoffPt.label}`).addTo(passLayer);
       L.circle([dropoffPt.lat, dropoffPt.lon], { radius: 400, color: "#00d4b8", weight: 1.5, fillOpacity: 0.06 }).addTo(passLayer);
 
-      // Live Nairobi Cabs!
-      (state.drivers || []).forEach(d => {
+      // Only currently available drivers belong on the passenger map.
+      (state.drivers || []).filter(d => d.online && !d.busy).forEach(d => {
         const dist = haversineKm(pickupPt.lat, pickupPt.lon, d.lat, d.lon).toFixed(1);
         const stTxt = !d.online ? "OFFLINE" : (d.busy ? "ON TRIP" : "AVAILABLE");
         const m = L.marker([d.lat, d.lon], { icon: cabIcon(d) }).addTo(passLayer);
@@ -842,7 +842,7 @@
       document.getElementById("estRouteMeta").textContent = `${est.km} km • ~${est.mins} min`;
       document.getElementById("estFareVal").textContent = `KES ${est.fare}`;
 
-      const cabs = (state.drivers || []).map(d => {
+      const cabs = (state.drivers || []).filter(d => d.online && !d.busy).map(d => {
         const dk = Number(haversineKm(pickupPt.lat, pickupPt.lon, d.lat, d.lon).toFixed(2));
         const eta = Math.max(2, Math.round((dk * 1.25 / 24) * 60));
         return { ...d, dist_km: dk, eta_min: eta };
@@ -852,7 +852,7 @@
       document.getElementById("availCabCount").textContent = availCount;
 
       const el = document.getElementById("nearbyCabsList");
-      el.innerHTML = cabs.map(c => {
+      el.innerHTML = cabs.length ? cabs.map(c => {
         const isAvail = c.online && !c.busy;
         const selCls = c.driver_id === selectedCabId ? "selected" : "";
         const offCls = !c.online ? "offline" : "";
@@ -869,7 +869,8 @@
               : `<button class="btn-ghost btn-sm" disabled style="opacity:0.45; cursor:not-allowed;">${c.busy ? "Busy" : "Off"}</button>`}
           </div>
         </div>`;
-      }).join("");
+      }).join("") : '<p class="muted">No online drivers available right now.</p>';
+      if (!cabs.some(c => c.driver_id === selectedCabId)) selectedCabId = "";
     }
 
     function renderPassengerActiveRide() {
@@ -1139,8 +1140,13 @@
     }
 
     async function refreshDashboard() {
-      const r = await fetch(`/api/dashboard?lat=${pickupPt.lat}&lon=${pickupPt.lon}`);
-      state = await r.json();
+      try {
+        const r = await fetch(`/api/dashboard?lat=${pickupPt.lat}&lon=${pickupPt.lon}`, {cache: "no-store", signal: AbortSignal.timeout(8000)});
+        if (!r.ok) throw new Error("Dashboard unavailable");
+        state = await r.json();
+      } catch (_) {
+        state.drivers = (state.drivers || []).map(d => ({...d, online: 0, available: false}));
+      }
       renderAll();
     }
 
@@ -1338,8 +1344,8 @@
     async function connectSSE() {
       try {
         const health = await (await fetch("/api/health")).json();
-        if (health.polling) { setInterval(refreshDashboard, 5000); return; }
-      } catch (_) { setInterval(refreshDashboard, 5000); return; }
+        if (health.polling) return;
+      } catch (_) { return; }
       const es = new EventSource("/api/stream");
       ["trip", "payment", "message", "sos", "hazards", "telemetry", "mqtt_status", "settings", "driver", "user"].forEach(ev => {
         es.addEventListener(ev, () => refreshDashboard());
@@ -1352,6 +1358,7 @@
     else if (location.pathname === "/ops") switchRole("ops");
     refreshDashboard();
     connectSSE();
+    setInterval(refreshDashboard, 5000);
   </script>
 </body>
 </html>

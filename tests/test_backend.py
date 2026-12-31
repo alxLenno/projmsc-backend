@@ -35,6 +35,7 @@ class BackendTestSuite(unittest.TestCase):
         self.client = self.app.test_client()
         self.db = self.app.config["DISPATCH_DB"]
         self.mqtt = self.app.config["MQTT_BRIDGE"]
+        self.db.record_driver_presence("CAB-01")
 
     def tearDown(self) -> None:
         self.mqtt.stop()
@@ -239,6 +240,7 @@ class BackendTestSuite(unittest.TestCase):
         )
         self.assertEqual(d_resp.status_code, 200)
         did = d_resp.get_json()["driver"]["driver_id"]
+        self.client.patch(f"/api/drivers/{did}", json={"online": True})
 
         # 3. Estimate custom Nairobi route
         est = self.client.post(

@@ -206,6 +206,9 @@ def generate_pickup_pin() -> str:
     return f"{secrets.randbelow(9000) + 1000}"
 
 
+DRIVER_PRESENCE_TTL = 90
+
+
 class DispatchDB:
     def __init__(self, db_path: str | Path = DEFAULT_DB_PATH) -> None:
         self.db_path = str(db_path)
@@ -370,6 +373,9 @@ class DispatchDB:
             if "user_id" not in cols:
                 cur.execute("ALTER TABLE trips ADD COLUMN user_id TEXT NOT NULL DEFAULT ''")
 
+            driver_cols = {r["name"] for r in cur.execute("PRAGMA table_info(drivers)").fetchall()}
+            if "last_seen" not in driver_cols:
+                cur.execute("ALTER TABLE drivers ADD COLUMN last_seen REAL")
             ts = now_iso()
             for drv in DEFAULT_DRIVERS:
                 cur.execute(
@@ -505,7 +511,7 @@ class DispatchDB:
             rows = self._conn.execute(
                 "SELECT * FROM drivers ORDER BY is_hardware_terminal DESC, online DESC, busy ASC, driver_id ASC"
             ).fetchall()
-            out = [dict(r) for r in rows]
+            out = [self._driver_presence(dict(r)) for r in rows]
         if near_lat is not None and near_lon is not None:
             for d in out:
                 dist_km = round(haversine_km(near_lat, near_lon, float(d["lat"]), float(d["lon"])), 2)
@@ -517,7 +523,22 @@ class DispatchDB:
     def get_driver(self, driver_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
             row = self._conn.execute("SELECT * FROM drivers WHERE driver_id = ?", (driver_id,)).fetchone()
-            return dict(row) if row else None
+            return self._driver_presence(dict(row)) if row else None
+
+    @staticmethod
+    def _driver_presence(driver):
+        seen = driver.get("last_seen")
+        age = time.time() - seen if seen is not None else None
+        driver["online"] = int(bool(driver["online"] and age is not None and 0 <= age < DRIVER_PRESENCE_TTL))
+        driver["available"] = bool(driver["online"] and not driver["busy"])
+        driver["presence_age_s"] = round(age, 1) if age is not None else None
+        return driver
+
+    def record_driver_presence(self, driver_id, online=True):
+        with self._lock:
+            self._conn.execute("UPDATE drivers SET online=?, last_seen=? WHERE driver_id=?",
+                               (int(online), time.time(), driver_id))
+            self._conn.commit()
 
     def upsert_driver(
         self,
@@ -614,8 +635,7 @@ class DispatchDB:
     ) -> Optional[Dict[str, Any]]:
         if preferred_driver_id:
             drv = self.get_driver(preferred_driver_id)
-            if drv:
-                return drv
+            return drv if drv and drv["available"] else None
         cabs = self.list_drivers(near_lat=origin_lat, near_lon=origin_lon)
         for c in cabs:
             if c["online"] and not c["busy"] and c["is_hardware_terminal"]:
@@ -623,7 +643,7 @@ class DispatchDB:
         for c in cabs:
             if c["online"] and not c["busy"]:
                 return c
-        return cabs[0] if cabs else None
+        return None
 
     # --- Trips ---
     def upsert_trip(
@@ -701,6 +721,15 @@ class DispatchDB:
         event = str(payload.get("event") or "STATUS")
         driver_id = str(payload.get("driver_id") or "CAB-01")
         net = payload.get("net")
+        if event == "DRIVER_OFFLINE":
+            self.record_driver_presence(driver_id, False)
+        else:
+            self.record_driver_presence(driver_id)
+        if event in {"HEARTBEAT", "DRIVER_HEARTBEAT", "LOCATION", "DRIVER_LOCATION"}:
+            self.update_driver_state(driver_id, online=True,
+                                     lat=payload.get("lat"), lon=payload.get("lon"),
+                                     road=payload.get("road"), net_mode=payload.get("net"))
+            return None
         if event == "DRIVER_ONLINE":
             self.update_settings(driver_online=True)
             self.update_driver_state(driver_id, online=True, net_mode=str(net or "SIM800L_2G"))

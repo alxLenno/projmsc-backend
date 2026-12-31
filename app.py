@@ -211,6 +211,10 @@ def create_app(
     @app.route("/api/drivers/<driver_id>", methods=["PATCH"])
     def update_driver(driver_id: str):
         body = request.get_json(silent=True) or {}
+        if body.get("online") is not None:
+            db.record_driver_presence(driver_id, bool(body["online"]))
+        elif body.get("lat") is not None and body.get("lon") is not None:
+            db.record_driver_presence(driver_id)
         updated = db.update_driver_state(
             driver_id=driver_id,
             online=None if body.get("online") is None else bool(body["online"]),
@@ -279,7 +283,7 @@ def create_app(
             "est_dist_km": dist_km,
             "est_min": est_min,
             "est_fare_kes": fare_kes,
-            "nearby_cabs": db.list_drivers(near_lat=olat, near_lon=olon),
+            "nearby_cabs": [d for d in db.list_drivers(near_lat=olat, near_lon=olon) if d["available"]],
         })
 
     @app.route("/api/trips", methods=["GET"])
@@ -320,7 +324,9 @@ def create_app(
 
         preferred_drv = str(body.get("driver_id") or "").strip() or None
         assigned_driver = db.pick_available_driver(olat, olon, preferred_driver_id=preferred_drv)
-        driver_id = assigned_driver["driver_id"] if assigned_driver else "CAB-01"
+        if assigned_driver is None:
+            return jsonify({"error": "No online, available driver. Please try again shortly."}), 409
+        driver_id = assigned_driver["driver_id"]
 
         trip = db.upsert_trip(
             trip_id=trip_id,
