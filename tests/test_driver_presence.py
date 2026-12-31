@@ -57,3 +57,26 @@ class DriverPresenceTests(unittest.TestCase):
         self.assertEqual(response.status_code,200)
         self.client.post("/api/trips/TR-OLD/cancel",json={"by":"PASSENGER"})
         self.assertFalse(any(r["topic"]=="uon/cab/nav/dispatch" for r in self.db.pending_mqtt()))
+
+    def test_idle_device_heartbeat_clears_stale_trip_without_settling_it(self):
+        self.db.record_driver_presence("CAB-01")
+        self.db.upsert_trip(trip_id="STALE",label="Old",passenger="Rider",phone="",status="IN_TRANSIT")
+        self.db.update_driver_state("CAB-01",busy=True,active_trip_id="STALE")
+        self.app.config["MQTT_BRIDGE"].handle_incoming(TOPIC_STATUS,json.dumps({
+            "event":"DRIVER_HEARTBEAT","driver_id":"CAB-01","busy":False,"active_trip_id":""}))
+        driver=self.db.get_driver("CAB-01")
+        self.assertTrue(driver["available"]);self.assertEqual(driver["active_trip_id"],"")
+        self.assertFalse(self.db.get_trip("STALE")["payment_confirmed"])
+        self.assertEqual(self.db.get_trip("STALE")["status"],"IN_TRANSIT")
+        booking=self.client.post("/api/trips/request",json={"preset":"trip1","user_id":"USR-01"})
+        self.assertEqual(booking.status_code,200)
+    def test_active_or_legacy_heartbeat_does_not_release_a_real_trip(self):
+        mqtt=self.app.config["MQTT_BRIDGE"]
+        self.db.record_driver_presence("CAB-01")
+        self.db.update_driver_state("CAB-01",busy=True,active_trip_id="REAL-TRIP")
+        for event in ["DRIVER_HEARTBEAT","DRIVER_ONLINE"]:
+            mqtt.handle_incoming(TOPIC_STATUS,json.dumps({"event":event,"driver_id":"CAB-01"}))
+            self.assertFalse(self.db.get_driver("CAB-01")["available"])
+        mqtt.handle_incoming(TOPIC_STATUS,json.dumps({"event":"DRIVER_HEARTBEAT","driver_id":"CAB-01","busy":True,"active_trip_id":"REAL-TRIP"}))
+        self.assertFalse(self.db.get_driver("CAB-01")["available"])
+        self.assertEqual(self.db.get_driver("CAB-01")["active_trip_id"],"REAL-TRIP")

@@ -734,14 +734,20 @@ class DispatchDB:
             self.record_driver_presence(driver_id, False)
         else:
             self.record_driver_presence(driver_id)
-        if event in {"HEARTBEAT", "DRIVER_HEARTBEAT", "LOCATION", "DRIVER_LOCATION"}:
-            self.update_driver_state(driver_id, online=True,
+        if event in {"HEARTBEAT", "DRIVER_HEARTBEAT", "LOCATION", "DRIVER_LOCATION", "DRIVER_ONLINE"}:
+            # Only an explicit device state can clear a previous busy trip. Older
+            # position-only packets must not make a genuinely active driver available.
+            busy = payload.get("busy") if type(payload.get("busy")) is bool else None
+            active_id = None
+            if busy is False:
+                active_id = ""
+            elif busy is True and isinstance(payload.get("active_trip_id"), str):
+                active_id = payload["active_trip_id"][:48]
+            self.update_driver_state(driver_id, online=True, busy=busy, active_trip_id=active_id,
                                      lat=payload.get("lat"), lon=payload.get("lon"),
                                      road=payload.get("road"), net_mode=payload.get("net"))
-            return None
-        if event == "DRIVER_ONLINE":
-            self.update_settings(driver_online=True)
-            self.update_driver_state(driver_id, online=True, net_mode=str(net or "SIM800L_2G"))
+            if event == "DRIVER_ONLINE":
+                self.update_settings(driver_online=True)
             return None
         if event == "DRIVER_OFFLINE":
             self.update_settings(driver_online=False)
