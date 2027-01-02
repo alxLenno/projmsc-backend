@@ -324,10 +324,13 @@ def create_app(
             est_fare_kes = float(body["est_fare_kes"]) if body.get("est_fare_kes") is not None else calc_fare
             trip_id = str(body.get("trip_id") or f"TR-REQ-{uuid4().hex[:12]}")
 
+        ride_mode = body.get("ride_mode")
+        if ride_mode is not None and (not isinstance(ride_mode, str) or ride_mode not in {"REAL", "SIM"}):
+            return jsonify({"error": "Choose Real or Simulated ride mode."}), 400
         preferred_drv = str(body.get("driver_id") or "").strip() or None
-        assigned_driver = db.pick_available_driver(olat, olon, preferred_driver_id=preferred_drv)
+        assigned_driver = db.pick_available_driver(olat, olon, preferred_driver_id=preferred_drv, ride_mode=ride_mode)
         if assigned_driver is None:
-            return jsonify({"error": "No online, available driver. Please try again shortly."}), 409
+            return jsonify({"error": f"No online, available driver{' in ' + ride_mode + ' mode with a current location' if ride_mode else ''}. Please try again shortly."}), 409
         driver_id = assigned_driver["driver_id"]
 
         trip = db.upsert_trip(
@@ -344,8 +347,10 @@ def create_app(
             status="DISPATCHED",
             driver_id=driver_id,
             user_id=user_id,
+            ride_mode=ride_mode or assigned_driver["drive_mode"],
         )
         mqtt_payload = {
+            "ride_mode": trip["ride_mode"],
             "trip_id": trip_id,
             "driver_id": driver_id,
             "label": label,

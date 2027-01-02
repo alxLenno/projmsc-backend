@@ -7,7 +7,7 @@ const render = html.slice(html.indexOf('    function renderPassengerActiveRide('
 function page(fetch) {
  const elements = {};
  const c = {state:{users:[{user_id:'USR-01',name:'Returning passenger',phone:'123'}],drivers:[],trips:[],passenger_trips:[],settings:{}},
-   selectedUserId:'USR-01',bookingPending:false,pickupPt:{lat:1,lon:2,label:'Changed pickup'},dropoffPt:{lat:3,lon:4,label:'Changed destination'},
+   selectedUserId:'USR-01',bookingPending:false,rideMode:'REAL',modeName:m=>m,pickupPt:{lat:1,lon:2,label:'Changed pickup'},dropoffPt:{lat:3,lon:4,label:'Changed destination'},
    estimateLocal:()=>({km:4,fare:280}),fetch,AbortSignal,bookingStatus:(s)=>c.message=s,showToast:()=>{},
    renderPassengerCabsList:()=>{},refreshDashboard:async()=>{},document:{getElementById:id=>elements[id]??=( {style:{},innerHTML:'',textContent:''})}};
  vm.createContext(c);vm.runInContext(render+request,c);c.elements=elements;return c;

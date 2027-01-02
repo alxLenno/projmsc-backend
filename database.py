@@ -376,6 +376,12 @@ class DispatchDB:
             driver_cols = {r["name"] for r in cur.execute("PRAGMA table_info(drivers)").fetchall()}
             if "last_seen" not in driver_cols:
                 cur.execute("ALTER TABLE drivers ADD COLUMN last_seen REAL")
+            for column, definition in (("drive_mode", "TEXT NOT NULL DEFAULT 'UNKNOWN'"),
+                                       ("location_valid", "INTEGER NOT NULL DEFAULT 0")):
+                if column not in driver_cols:
+                    cur.execute(f"ALTER TABLE drivers ADD COLUMN {column} {definition}")
+            if "ride_mode" not in cols:
+                cur.execute("ALTER TABLE trips ADD COLUMN ride_mode TEXT NOT NULL DEFAULT 'UNKNOWN'")
             ts = now_iso()
             for drv in DEFAULT_DRIVERS:
                 cur.execute(
@@ -632,16 +638,20 @@ class DispatchDB:
         origin_lat: float,
         origin_lon: float,
         preferred_driver_id: Optional[str] = None,
+        ride_mode: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
+        def eligible(driver):
+            return bool(driver and driver["available"] and
+                        (ride_mode is None or (driver["drive_mode"] == ride_mode and driver["location_valid"])))
         if preferred_driver_id:
             drv = self.get_driver(preferred_driver_id)
-            return drv if drv and drv["available"] else None
+            return drv if eligible(drv) else None
         cabs = self.list_drivers(near_lat=origin_lat, near_lon=origin_lon)
         for c in cabs:
-            if c["online"] and not c["busy"] and c["is_hardware_terminal"]:
+            if eligible(c) and c["is_hardware_terminal"]:
                 return c
         for c in cabs:
-            if c["online"] and not c["busy"]:
+            if eligible(c):
                 return c
         return None
 
@@ -662,6 +672,7 @@ class DispatchDB:
         pickup_pin: Optional[str] = None,
         driver_id: str = "CAB-01",
         user_id: str = "",
+        ride_mode: Optional[str] = None,
     ) -> Dict[str, Any]:
         ts = now_iso()
         pin = pickup_pin or generate_pickup_pin()
@@ -702,6 +713,8 @@ class DispatchDB:
                         status, pin, driver_id or "CAB-01", user_id or "", ts, ts,
                     ),
                 )
+            if ride_mode in {"REAL", "SIM"}:
+                self._conn.execute("UPDATE trips SET ride_mode=? WHERE trip_id=?", (ride_mode, trip_id))
             self._conn.commit()
             return self.get_trip(trip_id)  # type: ignore[return-value]
 
@@ -735,6 +748,19 @@ class DispatchDB:
         else:
             self.record_driver_presence(driver_id)
         if event in {"HEARTBEAT", "DRIVER_HEARTBEAT", "LOCATION", "DRIVER_LOCATION", "DRIVER_ONLINE"}:
+            mode = payload.get("drive_mode")
+            valid_location = payload.get("location_valid")
+            if isinstance(mode, str) and mode in {"REAL", "SIM"}:
+                with self._lock:
+                    # Never relabel the previous mode's coordinates as the new source.
+                    self._conn.execute("UPDATE drivers SET location_valid=CASE WHEN drive_mode=? THEN location_valid ELSE 0 END, drive_mode=? WHERE driver_id=?",
+                                       (mode, mode, driver_id))
+                    if type(valid_location) is bool:
+                        lat, lon = payload.get("lat"), payload.get("lon")
+                        coordinates_ok = (type(lat) in (int, float) and type(lon) in (int, float) and
+                                          math.isfinite(lat) and math.isfinite(lon) and -90 <= lat <= 90 and -180 <= lon <= 180)
+                        self._conn.execute("UPDATE drivers SET location_valid=? WHERE driver_id=?", (int(valid_location and coordinates_ok), driver_id))
+                    self._conn.commit()
             # Only an explicit device state can clear a previous busy trip. Older
             # position-only packets must not make a genuinely active driver available.
             busy = payload.get("busy") if type(payload.get("busy")) is bool else None

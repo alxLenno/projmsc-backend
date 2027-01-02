@@ -408,6 +408,21 @@
             <div class="card-bd">
               <div class="form-row">
                 <div>
+                  <label for="rideMode">Ride mode</label>
+                  <select id="rideMode" onchange="changeRideMode(this.value)">
+                    <option value="REAL">Real — GPS + motion sensor</option>
+                    <option value="SIM">Simulated — demo journey</option>
+                  </select>
+                  <div id="terminalModeStatus" role="status" style="font-size:0.78rem;color:var(--muted);margin:6px 0;">Waiting for terminal status</div>
+                </div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+                <button id="useMyLocationButton" class="btn-primary btn-sm" onclick="useMyLocation()">Use my location</button>
+                <button id="useCabLocationButton" class="btn-ghost btn-sm" onclick="useCabLocation()">Use cab location</button>
+              </div>
+              <div id="pickupLocationStatus" role="status" aria-live="polite" style="font-size:0.78rem;color:var(--muted);margin-bottom:10px;">Use your phone location, choose a landmark, or place the green pin.</div>
+              <div class="form-row">
+                <div>
                   <label>Pickup Location (Green Pin)</label>
                   <select id="pickupSel" onchange="onLandmarkChange('pickup')"></select>
                 </div>
@@ -654,7 +669,84 @@
     let selectedCabId = "CAB-01";
     let selectedUserId = "USR-01";
     let bookingPending = false;
+    let rideMode = "REAL";
+    let rideModeChosen = false;
+    let pickupRevision = 0;
+    let locationRequest = 0;
     let dashboardRequestSeq = 0;
+    function modeName(mode) { return mode === "SIM" ? "Simulated" : mode === "REAL" ? "Real" : "Not reported"; }
+    function matchesRideMode(driver) { return driver.drive_mode === rideMode && !!driver.location_valid; }
+    function currentCab() {
+      return (state.drivers || []).find(d => d.driver_id === selectedCabId && d.online && matchesRideMode(d)) ||
+        (state.drivers || []).find(d => d.online && matchesRideMode(d));
+    }
+    function renderRideMode() {
+      const terminal = (state.drivers || []).find(d => d.is_hardware_terminal);
+      if (!rideModeChosen && terminal && terminal.online && ["REAL", "SIM"].includes(terminal.drive_mode) && rideMode !== terminal.drive_mode) {
+        rideMode = terminal.drive_mode;
+        ++pickupRevision; ++locationRequest;
+        document.getElementById("useMyLocationButton").disabled = false;
+        document.getElementById("useMyLocationButton").textContent = "Use my location";
+      }
+      document.getElementById("rideMode").value = rideMode;
+      document.getElementById("terminalModeStatus").textContent = terminal
+        ? `${terminal.driver_id}: ${modeName(terminal.drive_mode)}${!terminal.online ? " · Offline" : !terminal.location_valid ? " · Waiting for location" : " · Location available"}. Match this setting on the terminal.`
+        : "Waiting for terminal status";
+      document.getElementById("useCabLocationButton").disabled = !currentCab();
+    }
+    function changeRideMode(mode) {
+      if (!["REAL", "SIM"].includes(mode)) return;
+      rideMode = mode; rideModeChosen = true; selectedCabId = "";
+      ++pickupRevision; ++locationRequest;
+      document.getElementById("useMyLocationButton").disabled = false;
+      document.getElementById("useMyLocationButton").textContent = "Use my location";
+      bookingStatus(`${modeName(mode)} booking selected. Choose a cab with the same terminal mode.`);
+      renderPassengerView();
+    }
+    function setPickupLocation(lat, lon, label, source, observedAt, accuracy) {
+      ++pickupRevision;
+      pickupPt = {lat, lon, label, source, observedAt, accuracy};
+      const select = document.getElementById("pickupSel");
+      const custom = Array.from(select.options).find(o => o.value === "__custom__");
+      if (custom) custom.textContent = label;
+      select.value = "__custom__";
+      document.getElementById("pickupLocationStatus").textContent = `${label}: ${lat.toFixed(5)}, ${lon.toFixed(5)}${accuracy ? ` · Accuracy ±${Math.round(accuracy)} m${accuracy > 200 ? " — approximate; check the pin" : ""}` : ""}`;
+      bookingStatus("Pickup updated. Check the green pin, choose your destination, then request a cab.");
+      if (passMap) passMap.setView([lat, lon], 16);
+      renderPassengerView();
+    }
+    function useMyLocation() {
+      const status = document.getElementById("pickupLocationStatus");
+      if (!navigator.geolocation) { status.textContent = "Location is unavailable in this browser. Choose a landmark or place the green pin."; return; }
+      const request = ++locationRequest, revision = pickupRevision;
+      const button = document.getElementById("useMyLocationButton");
+      button.disabled = true; button.textContent = "Finding location…";
+      status.textContent = "Allow location access in your browser to set your pickup.";
+      const finish = () => { if (request === locationRequest) { button.disabled = false; button.textContent = "Use my location"; } };
+      navigator.geolocation.getCurrentPosition(position => {
+        finish();
+        if (request !== locationRequest || revision !== pickupRevision) return;
+        const {latitude: lat, longitude: lon, accuracy} = position.coords;
+        if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180 ||
+            !Number.isFinite(position.timestamp) || Date.now() - position.timestamp > 30000) {
+          status.textContent = "A fresh location was not received. Try again or place the pickup pin."; return;
+        }
+        setPickupLocation(lat, lon, "My current location", "browser", position.timestamp, accuracy);
+      }, error => {
+        finish();
+        if (request !== locationRequest || revision !== pickupRevision) return;
+        status.textContent = error.code === 1 ? "Location access denied. Enable location access or place the pickup pin."
+          : "Could not get your location. Try again outdoors or place the pickup pin.";
+      }, {enableHighAccuracy: true, maximumAge: 0, timeout: 15000});
+    }
+    function useCabLocation() {
+      const cab = currentCab();
+      if (!cab) { document.getElementById("pickupLocationStatus").textContent = "No online cab has a current location in this mode."; return; }
+      ++locationRequest;
+      document.getElementById("useMyLocationButton").disabled = false;
+      document.getElementById("useMyLocationButton").textContent = "Use my location";
+      setPickupLocation(Number(cab.lat), Number(cab.lon), `${modeName(cab.drive_mode)} cab location (${cab.driver_id})`, "cab", Date.now(), null);
+    }
     function bookingStatus(message, error = false) {
       const el = document.getElementById("bookingStatus");
       el.textContent = message;
@@ -722,6 +814,8 @@
         const lat = Number(e.latlng.lat.toFixed(5));
         const lon = Number(e.latlng.lng.toFixed(5));
         if (mapPickMode === "pickup") {
+          ++pickupRevision;
+          document.getElementById("pickupLocationStatus").textContent = "Pickup pin placed on map.";
           pickupPt = { lat, lon, label: `Pin (${lat.toFixed(4)}, ${lon.toFixed(4)})` };
           document.getElementById("pickupSel").value = "__custom__";
           showToast(`Pickup set to ${lat}, ${lon}`);
@@ -786,7 +880,7 @@
       const selId = document.getElementById(which === "pickup" ? "pickupSel" : "dropoffSel").value;
       const lm = (state.landmarks || []).find(l => l.id === selId);
       if (!lm) return;
-      if (which === "pickup") pickupPt = { lat: lm.lat, lon: lm.lon, label: lm.name };
+      if (which === "pickup") { ++pickupRevision; pickupPt = { lat: lm.lat, lon: lm.lon, label: lm.name }; document.getElementById("pickupLocationStatus").textContent = `Pickup: ${lm.name}`; }
       else dropoffPt = { lat: lm.lat, lon: lm.lon, label: lm.name };
       bookingStatus("Route updated. Press Request Nearest Cab to send a new request.");
       renderPassengerView();
@@ -839,7 +933,7 @@
       const myAssignedId = (myLatest && ["DISPATCHED", "EN_ROUTE_PICKUP", "AT_PICKUP", "IN_TRANSIT", "S3_GEOFENCE"].includes(myLatest.status))
         ? myLatest.driver_id : "";
 
-      (state.drivers || []).filter(d => (d.online && !d.busy) || (myAssignedId && d.driver_id === myAssignedId)).forEach(d => {
+      (state.drivers || []).filter(d => (d.online && !d.busy && matchesRideMode(d)) || (myAssignedId && d.driver_id === myAssignedId)).forEach(d => {
         const isMine = myAssignedId && d.driver_id === myAssignedId;
         const targetLat = (isMine && myLatest && myLatest.origin_lat) ? myLatest.origin_lat : pickupPt.lat;
         const targetLon = (isMine && myLatest && myLatest.origin_lon) ? myLatest.origin_lon : pickupPt.lon;
@@ -855,7 +949,7 @@
         const m = L.marker([d.lat, d.lon], { icon: cabIcon(d) }).addTo(passLayer);
         m.bindPopup(
           `<b>${d.name}</b> (${d.driver_id})<br/>${d.vehicle_model} • <b>${d.plate}</b><br/>` +
-          `Status: <b>${stTxt}</b> • ${dist} km from pickup<br/>` +
+          `Status: <b>${stTxt}</b> • ${modeName(d.drive_mode)} • ${dist} km from pickup<br/>` +
           (d.online && !d.busy ? `<button class="btn-green btn-sm" style="margin-top:6px;" onclick="requestSelectedCab('${d.driver_id}')">Request ${d.driver_id}</button>` : "")
         );
         m.on("click", () => { selectedCabId = d.driver_id; renderPassengerCabsList(); });
@@ -873,29 +967,29 @@
       document.getElementById("estRouteMeta").textContent = `${est.km} km • ~${est.mins} min`;
       document.getElementById("estFareVal").textContent = `KES ${est.fare}`;
 
-      const cabs = (state.drivers || []).filter(d => d.online && !d.busy).map(d => {
+      const cabs = (state.drivers || []).filter(d => d.online && !d.busy && matchesRideMode(d)).map(d => {
         const dk = Number(haversineKm(pickupPt.lat, pickupPt.lon, d.lat, d.lon).toFixed(2));
         const eta = Math.max(2, Math.round((dk * 1.25 / 24) * 60));
         return { ...d, dist_km: dk, eta_min: eta };
       }).sort((a, b) => ((a.online && !a.busy) ? 0 : 1) - ((b.online && !b.busy) ? 0 : 1) || a.dist_km - b.dist_km);
 
       const nearest = document.getElementById("requestNearestButton");
-      nearest.disabled = bookingPending;
+      nearest.disabled = bookingPending || cabs.length === 0;
       nearest.textContent = bookingPending ? "Sending request…" : "Request Nearest Cab";
       const availCount = cabs.filter(c => c.online && !c.busy).length;
-      const busyOnlineCount = (state.drivers || []).filter(d => d.online && d.busy).length;
+      const busyOnlineCount = (state.drivers || []).filter(d => d.online && d.busy && d.drive_mode === rideMode).length;
       document.getElementById("availCabCount").textContent = availCount;
 
       const el = document.getElementById("nearbyCabsList");
       const emptyMsg = busyOnlineCount > 0
         ? `<p class="muted">${busyOnlineCount} online driver${busyOnlineCount === 1 ? " is" : "s are"} currently on a trip — available again automatically at the 400m drop-off geofence.</p>`
-        : '<p class="muted">No online drivers available right now.</p>';
+        : `<p class="muted">No online cab with a current location in ${modeName(rideMode)} mode. Check the terminal mode or wait for GPS.</p>`;
       el.innerHTML = cabs.length ? cabs.map(c => {
         const isAvail = c.online && !c.busy;
         const selCls = c.driver_id === selectedCabId ? "selected" : "";
         const offCls = !c.online ? "offline" : "";
         const statusTag = !c.online ? `<span class="tag-off">OFFLINE</span>` : (c.busy ? `<span class="tag-busy">BUSY</span>` : `<span class="tag-avail">${c.eta_min} min away</span>`);
-        const hwTag = c.is_hardware_terminal ? `<span class="tag-hw">ESP32-S3 2G</span>` : "";
+        const hwTag = `<span class="tag-hw">${modeName(c.drive_mode)}${c.is_hardware_terminal ? " · ESP32-S3" : ""}</span>`;
         return `<div class="cab-item ${selCls} ${offCls}" onclick="selectedCabId='${c.driver_id}'; renderPassengerCabsList();">
           <div>
             <div class="cab-title">🚕 ${c.name} ${hwTag} ${statusTag}</div>
@@ -947,7 +1041,7 @@
       if (active.status === "EN_ROUTE_PICKUP" && typeof haversineKm === "function" && drv.lat && active.origin_lat) {
         const dk = haversineKm(drv.lat, drv.lon, active.origin_lat, active.origin_lon);
         const eta = Math.max(1, Math.round((dk * 1.25 / 24) * 60));
-        liveTrackHtml = `<div style="margin:6px 0; padding:6px 10px; border-radius:8px; background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.35); color:#fcd34d; font-size:0.8rem;">🚕 Driver approaching pickup: <strong>${dk.toFixed(2)} km • ~${eta} min away</strong> (Live 2G tracking)</div>`;
+        liveTrackHtml = `<div style="margin:6px 0; padding:6px 10px; border-radius:8px; background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.35); color:#fcd34d; font-size:0.8rem;">🚕 Driver approaching pickup: <strong>${dk.toFixed(2)} km • ~${eta} min away</strong> (${active.ride_mode === "SIM" ? "Simulated tracking" : "GPS tracking"})</div>`;
       } else if (active.status === "AT_PICKUP") {
         liveTrackHtml = `<div style="margin:6px 0; padding:6px 10px; border-radius:8px; background:rgba(34,197,94,0.14); border:1px solid rgba(34,197,94,0.35); color:#86efac; font-size:0.8rem;">🚕 Driver has arrived at pickup! Share PIN <strong>${active.pickup_pin || "----"}</strong> to start trip.</div>`;
       } else if (active.status === "IN_TRANSIT") {
@@ -962,6 +1056,7 @@
           <div style="text-align:right;">
             <div style="font-size:0.7rem; color:var(--muted);">PICKUP PIN</div>
             <span class="pin-badge">${active.pickup_pin || "----"}</span>
+            <span class="tag-hw">${modeName(active.ride_mode)} ride</span>
           </div>
         </div>
         ${liveTrackHtml}
@@ -980,6 +1075,7 @@
     }
 
     function renderPassengerView() {
+      renderRideMode();
       renderPassengerCabsList();
       renderPassengerActiveRide();
       renderPassengerMap();
@@ -1112,7 +1208,7 @@
       const cabPillTxt = !cab01.online ? "CAB-01 OFFLINE"
                        : (cab01.busy ? "CAB-01 (ESP32) ON TRIP" : "CAB-01 (ESP32) ONLINE");
       document.getElementById("cabPill").className = "pill " + cabPillCls;
-      document.getElementById("cabText").textContent = cabPillTxt;
+      document.getElementById("cabText").textContent = `${cabPillTxt} · ${modeName(cab01.drive_mode)}`;
 
       // SOS Banner
       const activeSos = (state.sos_alerts || []).find(s => s.status === "ACTIVE");
@@ -1271,9 +1367,13 @@
       if (bookingPending) return;
       const curU = (state.users || []).find(u => u.user_id === selectedUserId);
       if (!curU) { bookingStatus("Select a passenger profile before booking.", true); return; }
+      if (pickupPt.source && Date.now() - pickupPt.observedAt > 60000) {
+        bookingStatus("Refresh your current pickup location before booking, or choose a landmark/map pin.", true); return;
+      }
       const bookingUserId = curU.user_id;
       const est = estimateLocal();
       const body = {
+        ride_mode: rideMode,
         user_id: curU ? curU.user_id : "",
         passenger: curU ? curU.name : "Nairobi Rider",
         phone: curU ? curU.phone : "+254 711 408 920",
